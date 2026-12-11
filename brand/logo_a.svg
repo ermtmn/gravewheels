@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2a1c"/><stop offset="1" stop-color="#0b100c"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".45" r=".55"><stop offset="0" stop-color="#8bff4a" stop-opacity=".35"/><stop offset="1" stop-color="#8bff4a" stop-opacity="0"/></radialGradient>
+<linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9dde0"/><stop offset=".5" stop-color="#7d868c"/><stop offset="1" stop-color="#3a4045"/></linearGradient>
+<linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc341"/><stop offset="1" stop-color="#ff6a1a"/></linearGradient>
+<linearGradient id="zskin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fd16a"/><stop offset="1" stop-color="#4f7a2e"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="220" fill="url(#bg)"/><rect width="1024" height="1024" rx="220" fill="url(#glow)"/>
+<ellipse cx="512" cy="830" rx="330" ry="50" fill="#000" opacity=".5"/>
+<path d="M200 840 Q512 760 824 840 L824 870 L200 870Z" fill="#3b2a1d"/>
+<g transform="translate(512 470)">
+<circle r="300" fill="#1a1a1a"/>
+<g fill="#2b2b2b"><rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(0)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(15)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(30)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(45)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(60)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(75)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(90)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(105)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(120)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(135)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(150)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(165)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(180)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(195)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(210)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(225)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(240)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(255)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(270)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(285)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(300)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(315)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(330)'/>
+<rect x='-26' y='-300' width='52' height='60' rx='8' transform='rotate(345)'/></g>
+<circle r="215" fill="#111"/><circle r="200" fill="url(#metal)"/><circle r="200" fill="none" stroke="#222" stroke-width="10"/>
+<g fill="#4a5056"><circle cx='0' cy='-120' r='26' transform='rotate(0)'/>
+<circle cx='0' cy='-120' r='26' transform='rotate(72)'/>
+<circle cx='0' cy='-120' r='26' transform='rotate(144)'/>
+<circle cx='0' cy='-120' r='26' transform='rotate(216)'/>
+<circle cx='0' cy='-120' r='26' transform='rotate(288)'/></g>
+<circle r="70" fill="#2c3136"/><text y="22" text-anchor="middle" font-family="Impact,Arial Black,sans-serif" font-size="40" font-weight="900" fill="#8bff4a">R.I.P</text>
+</g>
+<g transform="translate(610 610) rotate(-12)">
+<path d="M-60 260 L-50 40 Q-48 0 -20 -10 L50 -10 Q80 0 78 40 L90 260Z" fill="url(#zskin)"/>
+<path d="M-30 -10 L-46 -150 Q-48 -172 -30 -172 Q-16 -172 -12 -150 L0 -40 L6 -180 Q8 -202 26 -200 Q42 -198 40 -176 L36 -40 L56 -160 Q60 -180 76 -176 Q92 -172 88 -150 L66 -10Z" fill="url(#zskin)" stroke="#2e4a19" stroke-width="8"/>
+<path d="M-50 40 Q-100 0 -120 -60 Q-126 -84 -104 -86 Q-86 -86 -76 -60 L-30 10" fill="url(#zskin)" stroke="#2e4a19" stroke-width="8"/>
+<path d="M-40 120 L20 100 M30 170 L80 150" stroke="#3a5a22" stroke-width="10" stroke-linecap="round"/>
+</g>
+</svg>
