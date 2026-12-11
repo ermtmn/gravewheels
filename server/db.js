@@ -27,3 +27,7 @@ export async function logMatch(room, humans, bots, result) {
   if (!dbEnabled) return;
   await call('/rest/v1/matches', { method: 'POST', body: { room, humans, bots, result } });
 }
+export async function reportPlayer(r) {
+  if (!dbEnabled) return;
+  await call('/rest/v1/reports', { method: 'POST', body: r });
+}

@@ -7,6 +7,8 @@ const P = n => Cap?.Plugins?.[n];
 // Reklam birimleri. TEST_ADS = true iken Google'ın test reklamları gösterilir (geliştirme sırasında gerçek reklama
 // tıklamak AdMob hesabını kapattırabilir). Yayından önce gerçek birim kimlikleri girilip false yapılacak.
 export const TEST_ADS = true;
+// Test araçları (tüm eşyalar, +5 seviye): tarayıcı testinde açık; telefonda yalnızca test reklamı dönemi boyunca
+export const DEV_TOOLS = !isNative || TEST_ADS;
 const UNITS = {
   test: { android: 'ca-app-pub-3940256099942544/5224354917', ios: 'ca-app-pub-3940256099942544/1712485313' },
   live: { android: 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX', ios: 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX' },

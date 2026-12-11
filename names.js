@@ -10,3 +10,18 @@ export function pickBots(n, playerCc = 'TR') {
   for (const b of pool) { if (out.length >= n) break; if (used.has(b.cc)) continue; used.add(b.cc); out.push({ name: 'B_' + b.name, cc: b.cc }); }
   return out;
 }
+
+// ---------------- takma ad filtresi (istemci ve sunucu aynısını kullanır) ----------------
+// Mağaza kuralı: oyunculara görünen adlarda küfür/hakaret engellenmeli. Leet yazımı (s1k, 0r0spu) da yakalanır.
+const BAD_LONG = ['orospu', 'yarrak', 'amcik', 'amcık', 'gotveren', 'götveren', 'pezevenk', 'kahpe', 'siktir', 'sikis', 'sikiş', 'sikerim', 'yavsak', 'yavşak', 'ibne', 'gavat', 'kaltak', 'surtuk', 'sürtük', 'serefsiz', 'şerefsiz', 'anani', 'ananı', 'bacini', 'bacını', 'fuck', 'shit', 'bitch', 'cunt', 'nigger', 'nigga', 'faggot', 'whore', 'slut', 'dick', 'pussy', 'asshole', 'bastard', 'rapist', 'hitler', 'nazi', 'porn', 'admin', 'moderator', 'azaleasan', 'claude', 'anthropic'];
+const BAD_SHORT = ['amk', 'aq', 'oç', 'oc', 'sik', 'piç', 'pic', 'got', 'göt', 'mk', 'sex', 'fck', 'kkk'];
+const norm = s => s.toLocaleLowerCase('tr').replace(/[0@4]/g, m => ({ '0': 'o', '@': 'a', '4': 'a' })[m]).replace(/1/g, 'i').replace(/3/g, 'e').replace(/5/g, 's').replace(/7/g, 't').replace(/(.)\1+/g, '$1');
+export function nickProblem(v) {
+  if (!/^[\p{L}\d_]{3,16}$/u.test(v)) return 'format';
+  const n = norm(v), plain = n.replace(/_/g, '');
+  if (BAD_LONG.some(b => plain.includes(norm(b)))) return 'bad';
+  const parts = n.split(/[_\d]+/).filter(Boolean);
+  if (parts.some(p => BAD_SHORT.includes(p)) || BAD_SHORT.some(b => plain === norm(b) || plain.startsWith(norm(b) + 'x'))) return 'bad';
+  if (/^b_/i.test(v)) return 'bad'; // botlara ayrılmış ön ek
+  return null;
+}

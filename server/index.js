@@ -3,12 +3,13 @@
 // - Özel oda: 6 haneli kod, kurucu ayarlar ve başlatır
 // - Fizik ve kurallar sunucuda çalışır (sim.js); istemci sadece tuş bilgisini yollar
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { attach } from './ws.js';
 import { createSim, makeBotEntries, layoutHash, BAL } from '../sim.js';
-import { pickBots } from '../names.js';
+import { pickBots, nickProblem } from '../names.js';
 import * as D from '../data.js';
-import { verifyUser, addPoints, logMatch, dbEnabled } from './db.js';
+import { verifyUser, addPoints, logMatch, reportPlayer, dbEnabled } from './db.js';
 
 const PORT = +process.env.PORT || 2567;
 const PROTO = 1;
@@ -30,9 +31,14 @@ function cleanEntry(h) {
   const carKey = D.CARS[h.carKey] ? h.carKey : 'Pickup';
   const loadout = {};
   for (const s of Object.keys(D.SLOTS)) { const it = h.loadout?.[s]; if (it && D.ITEMS[it.type]?.slot === s) loadout[s] = { type: it.type, level: clampInt(it.level, 1, 3, 1) }; }
-  const name = String(h.name || 'Player').replace(/[^\p{L}\p{N}_ .-]/gu, '').slice(0, 16).trim() || 'Player';
+  let name = String(h.name || '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 16);
+  if (nickProblem(name)) name = 'Player' + Math.floor(1000 + Math.random() * 9000); // uygunsuz ad sunucuda da engellenir
   return { name, carKey, loadout, level: clampInt(h.level, 1, 99, 1), cc: null };
 }
+
+// oyuncunun herkese açık kısa kimliği (bildir/engelle için); gerçek kullanıcı kimliğini açığa çıkarmaz
+const PID_SALT = process.env.PID_SALT || 'gw-pid-v1';
+const pidOf = key => crypto.createHash('sha256').update(PID_SALT + ':' + key).digest('hex').slice(0, 12);
 
 function makeCode() { for (;;) { const c = String(Math.floor(100000 + Math.random() * 900000)); if (!rooms.has(c)) return c; } }
 
@@ -91,7 +97,7 @@ class Room {
     this.sim.startRound(s.entries.map(e => ({ ...e })));
     for (const c of this.clients) { const car = this.sim.cars[c.carId]; c.input = [0, 0, false]; c.lastSeq = -1; if (car) car.lastInput = null; }
     this.phase = 'playing'; this.events = []; this.tickN = 0; this.propSent = [];
-    const cars = this.sim.cars.map(c => ({ id: c.id, name: c.name, cc: c.cc || null, carKey: c.carKey, loadout: c.loadout, tint: c.tint || null, human: c.human, isBot: c.isBot, maxHp: c.maxHp, nitroMax: c.nitroMax }));
+    const cars = this.sim.cars.map(c => ({ id: c.id, name: c.name, cc: c.cc || null, carKey: c.carKey, loadout: c.loadout, tint: c.tint || null, human: c.human, isBot: c.isBot, maxHp: c.maxHp, nitroMax: c.nitroMax, pid: c.human ? s.entries[c.id].pid || null : null }));
     for (const c of this.clients) c.ws.send(JSON.stringify({ t: 'round', round: s.round, total: s.total, me: c.carId, cars, n: r3(this.sim.now), rs: r3(this.sim.roundStart), bal: { startProtect: BAL.startProtect } }));
   }
   tickPlay() {
@@ -152,14 +158,20 @@ function onMessage(c, raw) {
   if (m.t === 'hello') {
     if (m.v !== PROTO) return c.ws.send(JSON.stringify({ t: 'err', m: 'version' }));
     c.entry = cleanEntry(m); c.layoutOk = m.layout === LAYOUT_HASH;
-    verifyUser(m.token).then(uid => { c.userId = uid; c.entry.uid = uid; });
-    return c.ws.send(JSON.stringify({ t: 'welcome', id: c.id, layoutOk: c.layoutOk }));
+    c.blocked = new Set(Array.isArray(m.blocked) ? m.blocked.filter(x => typeof x === 'string' && /^[0-9a-f]{12}$/.test(x)).slice(0, 200) : []);
+    c.pid = c.entry.pid = pidOf('anon:' + c.id);
+    return verifyUser(m.token).then(uid => {
+      c.userId = uid; c.entry.uid = uid; if (uid) c.pid = c.entry.pid = pidOf(uid);
+      c.ws.send(JSON.stringify({ t: 'welcome', id: c.id, layoutOk: c.layoutOk, pid: c.pid }));
+    });
   }
   if (!c.entry) return;
   if (m.t === 'in') { if (c.room?.phase === 'playing' && Array.isArray(m.i) && (m.s ?? 0) > c.lastSeq) { c.lastSeq = m.s ?? 0; c.input = [Math.max(-1, Math.min(1, +m.i[0] || 0)), Math.max(-1, Math.min(1, +m.i[1] || 0)), !!m.i[2]]; } return; }
   if (m.t === 'quick') {
     if (c.room) c.room.remove(c);
-    let room = [...rooms.values()].find(r => !r.priv && r.phase === 'lobby' && r.humans < MAX_PLAYERS);
+    // engellediğin ya da seni engelleyen oyuncuların odasına konmazsın
+    const clash = r => r.clients.some(o => c.blocked.has(o.pid) || o.blocked?.has(c.pid));
+    let room = [...rooms.values()].find(r => !r.priv && r.phase === 'lobby' && r.humans < MAX_PLAYERS && !clash(r));
     if (!room) room = new Room({ priv: false });
     room.add(c); return;
   }
@@ -182,6 +194,15 @@ function onMessage(c, raw) {
   }
   if (m.t === 'start' && room.phase === 'lobby') {
     if (room.priv ? room.owner === c && (room.cfg.bots || room.humans >= 2) : EARLY_START) room.startSeries();
+    return;
+  }
+  if (m.t === 'report' && typeof m.pid === 'string') {
+    const e = room.series?.entries.find(x => x.pid === m.pid) || room.clients.find(o => o.pid === m.pid)?.entry;
+    if (!e || e === c.entry || (c.reported ||= new Set()).has(m.pid)) return;
+    c.reported.add(m.pid);
+    const reason = ['name', 'cheat', 'other'].includes(m.reason) ? m.reason : 'other';
+    log(`bildirim: ${c.entry.name} -> ${e.name} (${reason})`);
+    reportPlayer({ reporter: c.userId || null, target: e.uid || null, target_nick: e.name, reason, room: room.code }).catch(err => log('bildirim yazılamadı ' + err.message));
     return;
   }
   if (m.t === 'leave') { room.remove(c); return; }

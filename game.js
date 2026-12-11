@@ -5,7 +5,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { buildWorld, H, islandR } from './world.js';
 import * as D from './data.js';
 import { T, L, setLang, getLang, detectLang, LEGAL } from './lang.js';
-import { pickBots, flag } from './names.js';
+import { pickBots, flag, nickProblem } from './names.js';
 import { createSim, BAL, makeBotEntries, layoutHash } from './sim.js';
 import { createNet } from './net.js';
 import * as S from './supa.js';
@@ -403,13 +403,16 @@ function showRoundResults(order, firstOutSec, last, onNext, nextIn) {
   const xp = D.XP.play + D.XP.perPlace * (order.length - place) + D.XP.kill * player.kills + D.XP.zombie * player.zkills;
   const before = { level: save.level, xp: save.xp };
   const gain = D.addXp(save, xp); D.save(save);
-  const rows = order.map((c, i) => `<tr class="${c.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td>${c.cc ? flag(c.cc) + ' ' : ''}${esc(c.name)}${c.human && !c.isPlayer ? ' <span class="dim small">●</span>' : ''}</td><td>${c.kills}</td><td>${c.zkills}</td><td>+${D.POINTS[i] || 0}</td><td>${series.pts[c.name]}</td></tr>`).join('');
+  const rows = order.map((c, i) => `<tr class="${c.isPlayer ? 'me' : ''}"${c.src.pid && !c.isPlayer ? ` data-pid="${c.src.pid}" style="cursor:pointer"` : ''}><td>${i + 1}</td><td>${c.cc ? flag(c.cc) + ' ' : ''}${esc(c.name)}${c.human && !c.isPlayer ? ' <span class="dim small">●</span>' : ''}</td><td>${c.kills}</td><td>${c.zkills}</td><td>+${D.POINTS[i] || 0}</td><td>${series.pts[c.name]}</td></tr>`).join('');
   const label = last ? T('seriesResult') : T('nextMatch', { r: series.round + 1, t: series.total });
   openPanel(`<h2 class="${place === 1 ? 'gold' : ''}">${place === 1 ? T('won') : T('place', { n: place })}</h2>
     <table class="res"><tr><th>#</th><th>${T('thPlayer')}</th><th>${T('thKills')}</th><th>${T('thZombies')}</th><th>${T('thPts')}</th><th>${T('thSeries')}</th></tr>${rows}</table>
+    ${order.some(c => c.src.pid && !c.isPlayer) ? `<div class="dim small" style="text-align:center">${T('tapToReport')}</div>` : ''}
     ${xpBlock(before, xp, gain)}
     <button class="btn btn-main" id="resNext">${label}${nextIn ? ` · <span id="resLeft">${nextIn}</span>` : ''}</button>`);
   animateXp(before, gain);
+  document.querySelectorAll('#panel tr[data-pid]').forEach(tr => tr.onclick = () => { const c = cars.find(x => x.src.pid === tr.dataset.pid); if (c) openPlayerMenu(c.src.pid, c.name); });
+  lastResults = () => { if (!$('resNext')) return; if (nextIn) $('resNext').onclick = () => toast(T('waitNext')); else if (onNext) $('resNext').onclick = onNext; else if (last) $('resNext').onclick = () => { const n = NET; NET = null; n?.leave(); endSeries(); }; };
   if (nextIn) { // online: sonraki tur sunucu tarafından başlatılır, buton sadece geri sayım gösterir
     let left = nextIn; const iv = setInterval(() => { left--; const el = $('resLeft'); if (!el) return clearInterval(iv); el.textContent = Math.max(0, left); if (left <= 0) clearInterval(iv); }, 1000);
     $('resNext').onclick = () => toast(T('waitNext'));
@@ -454,7 +457,7 @@ async function goOnline(onLobby) {
     onClose: () => { if (NET === net) { NET = null; if (screen === 'hud' || $('screen').style.display !== 'none') { toast(T('disconnected')); leaveToGarage(); } } },
   });
   await S.ensureSession().catch(() => null);
-  await net.connect({ name: myName(), carKey: save.car, loadout: save.loadout, level: save.level, layout: layoutHash(W.colliders), token: S.accessToken() });
+  await net.connect({ name: myName(), carKey: save.car, loadout: save.loadout, level: save.level, layout: layoutHash(W.colliders), token: S.accessToken(), blocked: (save.blocked || []).map(b => b.pid) });
   if (!net.layoutOk) console.warn('Sunucu adası istemciyle aynı değil (layout.json güncellenmeli)');
   NET = net; return net;
 }
@@ -770,6 +773,29 @@ async function openBoard(kind) {
 $('boardBtn').onclick = () => openBoard('week');
 $('helpBtn').onclick = () => { openPanel(`<h2>${T('itemsHelp')}</h2><table class="itbl"><tr><th></th><th>${esc(L(D.RARITY[0].name))} / ${esc(L(D.RARITY[1].name))} / ${esc(L(D.RARITY[2].name))}</th></tr>${Object.entries(D.ITEMS).map(([k, v]) => `<tr><td>${icon(v.icon)} ${esc(L(v.name))}<div class="dim small">${esc(L(D.SLOTS[v.slot]))}</div></td><td>${[1, 2, 3].map(l => esc(effectText(k, l))).join('<br>')}</td></tr>`).join('')}</table><div class="small">${T('balanceNote')}</div><div class="dim small">${T('credits')}</div><button class="btn btn-sec" id="hpClose">${T('close')}</button>`, () => { }); $('hpClose').onclick = closePanel; };
 
+// ---------------- bildir / engelle (mağaza kuralı: kullanıcı içeriği için) ----------------
+// Sonuç tablosunda gerçek bir oyuncunun satırına dokununca açılır. Panel kapanınca sonuç tablosu geri gelmez,
+// bu yüzden sonuç ekranı bilgisi korunur.
+let lastResults = null;
+function openPlayerMenu(pid, name) {
+  const back = $('panel').innerHTML, isBlocked = (save.blocked || []).some(b => b.pid === pid);
+  const restore = () => { $('panel').innerHTML = back; document.querySelectorAll('#panel tr[data-pid]').forEach(tr => tr.onclick = () => { const c = cars.find(x => x.src.pid === tr.dataset.pid); if (c) openPlayerMenu(c.src.pid, c.name); }); if (lastResults) lastResults(); };
+  $('panel').innerHTML = `<h2>${esc(name)}</h2>
+    <div class="dim small" style="text-align:center">${T('reportWhy')}</div>
+    <button class="btn btn-sec" data-r="name">${T('reportName')}</button><button class="btn btn-sec" data-r="cheat">${T('reportCheat')}</button><button class="btn btn-sec" data-r="other">${T('reportOther')}</button>
+    <button class="btn btn-ghost" id="pmBlock" style="color:var(--foe)">${isBlocked ? T('unblock') : T('block')}</button>
+    <button class="btn btn-main" id="pmBack">${T('back')}</button>`;
+  $('panel').querySelectorAll('[data-r]').forEach(b => b.onclick = () => { NET?.send({ t: 'report', pid, reason: b.dataset.r }); toast(T('reported')); restore(); });
+  $('pmBlock').onclick = () => { save.blocked ||= []; if (isBlocked) save.blocked = save.blocked.filter(b => b.pid !== pid); else save.blocked.push({ pid, name }); D.save(save); toast(isBlocked ? T('unblocked') : T('blocked')); restore(); };
+  $('pmBack').onclick = restore;
+}
+function openBlocked() {
+  const list = save.blocked || [];
+  openPanel(`<h2>${T('blockedPlayers')}</h2>${list.length ? `<ol class="lb">${list.map(b => `<li><span>${esc(b.name)}</span><button class="btn btn-ghost" data-ub="${b.pid}" style="width:auto;padding:4px 12px">${T('unblock')}</button></li>`).join('')}</ol>` : `<div class="banner dim">${T('noBlocked')}</div>`}<div class="dim small">${T('blockNote')}</div><button class="btn btn-sec" id="blBack">${T('back')}</button>`);
+  $('panel').querySelectorAll('[data-ub]').forEach(b => b.onclick = () => { save.blocked = list.filter(x => x.pid !== b.dataset.ub); D.save(save); openBlocked(); });
+  $('blBack').onclick = openSettings;
+}
+
 // ayarlar
 function openSettings() {
   openPanel(`<h2>${T('settings')}</h2>
@@ -779,25 +805,26 @@ function openSettings() {
     <div class="opt"><span>${T('blood')}</span>${seg('stBlood', [[1, T('on')], [0, T('off')]], save.settings.blood ? 1 : 0)}</div>
     <div class="opt"><span>${T('vibration')}</span>${seg('stVib', [[1, T('on')], [0, T('off')]], save.settings.haptics ? 1 : 0)}</div>
     <div class="opt"><span>${T('legal')}</span><span class="small"><a href="${LEGAL.terms}" target="_blank" rel="noopener">${T('terms')}</a> · <a href="${LEGAL.privacy}" target="_blank" rel="noopener">${T('privacy')}</a> · <a href="${LEGAL.support}" target="_blank" rel="noopener">${T('support')}</a></span></div>
+    <button class="btn btn-ghost" id="stBlocked">${T('blockedPlayers')} (${(save.blocked || []).length})</button>
     ${N.isNative ? `<button class="btn btn-ghost" id="stPriv">${T('privacyAds')}</button>` : ''}
     <button class="btn btn-ghost" id="stDel" style="color:var(--foe)">${T('deleteAccount')}</button>
-    <div class="dim small">${T('testTools')}</div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost" id="stAll">${T('giveAll')}</button><button class="btn btn-ghost" id="stLv">${T('plus5')}</button></div>
+    ${N.DEV_TOOLS ? `<div class="dim small">${T('testTools')}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost" id="stAll">${T('giveAll')}</button><button class="btn btn-ghost" id="stLv">${T('plus5')}</button></div>` : ''}
     <button class="btn btn-sec" id="stClose">${T('close')}</button>`, () => renderGarage());
   $('stNickSave').onclick = () => { const v = $('stNick').value.trim(); if (!validNick(v)) { toast(T('nickBad')); return; } save.nick = v; D.save(save); toast('✓'); renderGarage(); };
   bindSeg('stLang', v => { save.lang = v; setLang(v); D.save(save); openSettings(); renderGarage(); });
   bindSeg('stQ', v => { save.settings.quality = v; D.save(save); applyQuality(); });
   bindSeg('stBlood', v => { save.settings.blood = v === '1'; D.save(save); });
   bindSeg('stVib', v => { save.settings.haptics = v === '1'; D.save(save); vibrate(20); });
+  $('stBlocked').onclick = openBlocked;
   if ($('stPriv')) $('stPriv').onclick = () => N.privacyOptions();
   $('stDel').onclick = () => { openPanel(`<h2>${T('deleteAccount')}</h2><div class="banner dim">${T('deleteConfirm')}</div><div style="display:flex;gap:8px"><button class="btn btn-sec" id="dlNo" style="flex:1">${T('cancel')}</button><button class="btn btn-main" id="dlYes" style="flex:1;background:var(--foe);color:#fff">${T('deleteYes')}</button></div>`); $('dlNo').onclick = openSettings; $('dlYes').onclick = async () => { try { await S.deleteAccount(); } catch (e) { if (S.userId()) { toast(T('deleteFailed')); return; } } D.resetSave(); save = D.load(); toast(T('deleted')); closePanel(); onboarding(); }; };
-  $('stAll').onclick = () => { for (const t of Object.keys(D.ITEMS)) for (let l = 1; l <= 3; l++) if (!save.inv.find(i => i.type === t && i.level === l)) save.inv.push(D.newItem(t, l)); D.save(save); toast('✓'); renderGarage(); };
-  $('stLv').onclick = () => { const g = D.addXp(save, Array.from({ length: 5 }, (_, i) => D.xpToNext(save.level + i)).reduce((a, b) => a + b, 0) - save.xp); D.save(save); toast(`${T('level')} ${save.level}${g.items.length ? ' · +' + g.items.length : ''}`); renderGarage(); };
+  if ($('stAll')) $('stAll').onclick = () => { for (const t of Object.keys(D.ITEMS)) for (let l = 1; l <= 3; l++) if (!save.inv.find(i => i.type === t && i.level === l)) save.inv.push(D.newItem(t, l)); D.save(save); toast('✓'); renderGarage(); };
+  if ($('stLv')) $('stLv').onclick = () => { const g = D.addXp(save, Array.from({ length: 5 }, (_, i) => D.xpToNext(save.level + i)).reduce((a, b) => a + b, 0) - save.xp); D.save(save); toast(`${T('level')} ${save.level}${g.items.length ? ' · +' + g.items.length : ''}`); renderGarage(); };
   $('stClose').onclick = () => { closePanel(); renderGarage(); };
 }
 $('settingsBtn').onclick = openSettings;
-const BAD = ['amk', 'aq', 'orospu', 'sik', 'piç', 'yarrak', 'fuck', 'shit', 'bitch', 'nigger', 'cunt', 'admin', 'claude'];
-const validNick = v => /^[\p{L}\d_]{3,16}$/u.test(v) && !BAD.some(b => v.toLowerCase().includes(b));
+const validNick = v => !nickProblem(v);
 function onboarding() {
   showScreen('garage'); refreshGarageCar(); renderGarage();
   const draw = () => {
