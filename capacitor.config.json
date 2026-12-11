@@ -1,0 +1,12 @@
+{
+  "appId": "com.azaleasan.gravewheels",
+  "appName": "Gravewheels",
+  "webDir": "www",
+  "backgroundColor": "#0b100c",
+  "android": { "backgroundColor": "#0b100c", "allowMixedContent": false },
+  "ios": { "backgroundColor": "#0b100c", "contentInset": "never", "scrollEnabled": false },
+  "plugins": {
+    "SplashScreen": { "launchAutoHide": false, "backgroundColor": "#0b100c", "showSpinner": false },
+    "StatusBar": { "overlaysWebView": true, "style": "DARK" }
+  }
+}

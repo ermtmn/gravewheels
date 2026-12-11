@@ -9,6 +9,7 @@ import { pickBots, flag } from './names.js';
 import { createSim, BAL, makeBotEntries, layoutHash } from './sim.js';
 import { createNet } from './net.js';
 import * as S from './supa.js';
+import * as N from './native.js';
 import { roadDist, TER, N as TN, ES as TES } from './world.js';
 
 const $ = id => document.getElementById(id);
@@ -337,7 +338,7 @@ const rar = it => D.RARITY[it.level - 1];
 const itemName = it => L(D.ITEMS[it.type].name);
 const itemChip = it => `<span class="ichip" style="--rc:${rar(it).color}">${icon(D.ITEMS[it.type].icon)} ${esc(itemName(it))} <small>${esc(L(rar(it).name))}</small></span>`;
 function effectText(type, level) { const e = D.ITEMS[type].lv[level - 1]; return Object.entries(e).map(([k, v]) => `${T('fx.' + k)} ${k === 'sideDmg' ? '+' + v : k === 'reach' || k === 'zReach' ? '+' + v + ' m' : (v > 0 ? '+' : '') + Math.round(v * 100) + '%'}`).join(' · '); }
-function vibrate(ms) { try { if (save.settings.haptics) navigator.vibrate?.(ms); } catch (e) { } }
+function vibrate(ms) { try { if (save.settings.haptics) N.vibrate(ms); } catch (e) { } }
 function toast(msg) { const t = document.createElement('div'); t.className = 'glass toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
 let screen = 'loading';
 function showScreen(s) { screen = s; for (const id of ['loading', 'garage', 'hud']) $(id).style.display = id === s ? '' : 'none'; $('controls').style.display = s === 'hud' ? '' : 'none'; if (s === 'hud') resetJoy(); }
@@ -714,8 +715,16 @@ function openSlotSheet(slot) {
   $('cards').querySelectorAll('[data-up]').forEach(b => b.onclick = () => { const it = save.inv.find(x => x.id === b.dataset.up); playAd(() => { const r = D.watchUpgradeAd(save, it); D.save(save); if (r === 'up') { refreshGarageCar(); toast(T('upgraded', { item: itemName(it), rarity: L(rar(it).name) })); } renderGarage(); openSlotSheet(slot); }); });
   openSheet();
 }
-function playAd(done) {
+async function playAd(done) {
   if (D.adsLeft(save) <= 0) { toast(T('noAdsLeft')); return; }
+  if (N.isNative) { // telefonda gerçek ödüllü reklam
+    openPanel(`<h2>${T('adTitle')}</h2><div class="dim small" style="text-align:center;padding:20px">${T('adLoading')}</div>`);
+    const r = await N.showRewarded();
+    closePanel();
+    if (r === true) done(); else if (r === false) toast(T('adSkipped')); else toast(T('adUnavailable'));
+    return;
+  }
+  // tarayıcıda (test): 3 saniyelik sahte reklam
   let n = 3;
   openPanel(`<h2>${T('adTitle')}</h2><div class="adbox" id="adCount">${n}</div><div class="dim small" style="text-align:center">${T('adNote')}</div>`);
   const iv = setInterval(() => { n--; const el = $('adCount'); if (el) el.textContent = n; if (n <= 0) { clearInterval(iv); closePanel(); done(); } }, 1000);
@@ -770,6 +779,7 @@ function openSettings() {
     <div class="opt"><span>${T('blood')}</span>${seg('stBlood', [[1, T('on')], [0, T('off')]], save.settings.blood ? 1 : 0)}</div>
     <div class="opt"><span>${T('vibration')}</span>${seg('stVib', [[1, T('on')], [0, T('off')]], save.settings.haptics ? 1 : 0)}</div>
     <div class="opt"><span>${T('legal')}</span><span class="small"><a href="${LEGAL.terms}" target="_blank" rel="noopener">${T('terms')}</a> · <a href="${LEGAL.privacy}" target="_blank" rel="noopener">${T('privacy')}</a> · <a href="${LEGAL.support}" target="_blank" rel="noopener">${T('support')}</a></span></div>
+    ${N.isNative ? `<button class="btn btn-ghost" id="stPriv">${T('privacyAds')}</button>` : ''}
     <button class="btn btn-ghost" id="stDel" style="color:var(--foe)">${T('deleteAccount')}</button>
     <div class="dim small">${T('testTools')}</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost" id="stAll">${T('giveAll')}</button><button class="btn btn-ghost" id="stLv">${T('plus5')}</button></div>
@@ -779,6 +789,7 @@ function openSettings() {
   bindSeg('stQ', v => { save.settings.quality = v; D.save(save); applyQuality(); });
   bindSeg('stBlood', v => { save.settings.blood = v === '1'; D.save(save); });
   bindSeg('stVib', v => { save.settings.haptics = v === '1'; D.save(save); vibrate(20); });
+  if ($('stPriv')) $('stPriv').onclick = () => N.privacyOptions();
   $('stDel').onclick = () => { openPanel(`<h2>${T('deleteAccount')}</h2><div class="banner dim">${T('deleteConfirm')}</div><div style="display:flex;gap:8px"><button class="btn btn-sec" id="dlNo" style="flex:1">${T('cancel')}</button><button class="btn btn-main" id="dlYes" style="flex:1;background:var(--foe);color:#fff">${T('deleteYes')}</button></div>`); $('dlNo').onclick = openSettings; $('dlYes').onclick = async () => { try { await S.deleteAccount(); } catch (e) { if (S.userId()) { toast(T('deleteFailed')); return; } } D.resetSave(); save = D.load(); toast(T('deleted')); closePanel(); onboarding(); }; };
   $('stAll').onclick = () => { for (const t of Object.keys(D.ITEMS)) for (let l = 1; l <= 3; l++) if (!save.inv.find(i => i.type === t && i.level === l)) save.inv.push(D.newItem(t, l)); D.save(save); toast('✓'); renderGarage(); };
   $('stLv').onclick = () => { const g = D.addXp(save, Array.from({ length: 5 }, (_, i) => D.xpToNext(save.level + i)).reduce((a, b) => a + b, 0) - save.xp); D.save(save); toast(`${T('level')} ${save.level}${g.items.length ? ' · +' + g.items.length : ''}`); renderGarage(); };
@@ -833,6 +844,7 @@ setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('
     for (let i = 0; i < BAL.zombies; i++) makeZombieView(i);
     buildMinimap();
     cloudSync();
+    N.initNative({ onBack: () => { if ($('sheet').classList.contains('on')) closeSheet(); else if ($('screen').style.display !== 'none') { if (screen === 'garage' && !$('obNick')) closePanel(); } else if (screen === 'hud') $('pauseBtn').click(); } });
     const roomParam = new URLSearchParams(location.search).get('room');
     if (!save.nick || !save.acceptedTerms) onboarding(); else { openGarage(); if (/^\d{6}$/.test(roomParam || '')) openRoom(roomParam); }
     requestAnimationFrame(tick);
