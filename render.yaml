@@ -1,0 +1,21 @@
+# Render "Blueprint": depoyu Render'a bağlayınca bu ayarlarla sunucu kurulur
+services:
+  - type: web
+    name: gravewheels-server
+    runtime: node
+    region: frankfurt
+    plan: free
+    branch: main
+    buildCommand: npm ci --omit=dev || npm install --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SUPABASE_URL
+        value: https://anoiuyflgtmdyoyuxcmf.supabase.co
+      - key: SUPABASE_SECRET_KEY
+        sync: false   # Render panelinde elle girilir (Supabase → Project Settings → API Keys → secret)
+      - key: EARLY_START
+        value: "1"    # test aşaması: "Hemen başla" düğmesi açık; yayında 0 yapılacak

@@ -8,6 +8,7 @@ import { attach } from './ws.js';
 import { createSim, makeBotEntries, layoutHash, BAL } from '../sim.js';
 import { pickBots } from '../names.js';
 import * as D from '../data.js';
+import { verifyUser, addPoints, logMatch, dbEnabled } from './db.js';
 
 const PORT = +process.env.PORT || 2567;
 const PROTO = 1;
@@ -125,8 +126,16 @@ class Room {
     const last = s.round >= s.total;
     this.broadcast({ t: 'rend', round: s.round, total: s.total, last, order: order.map(c => ({ id: c.id, kills: c.kills, zk: c.zkills })), pts: s.pts, kills: s.kills, firstOut, next: last ? null : RESULTS_WAIT });
     this.phase = 'results';
-    if (last) { setTimeout(() => this.close(), 2000); return; }
+    if (last) { this.saveSeries(); setTimeout(() => this.close(), 2000); return; }
     this.resultsUntil = Date.now() + RESULTS_WAIT * 1000;
+  }
+  // seri bitti: gerçek oyunculara puan yaz (yalnızca kimliği doğrulanmışlara)
+  saveSeries() {
+    const s = this.series, keys = D.periodKeys();
+    const win = s.entries.map((_, i) => i).sort((a, b) => s.pts[b] - s.pts[a] || s.kills[b] - s.kills[a])[0]; // istemcideki seri tablosuyla aynı sıralama
+    const humans = s.entries.map((e, i) => ({ e, i })).filter(x => x.e.uid && x.e.human); // maçı bırakanlar puan almaz
+    for (const { e, i } of humans) addPoints(e.uid, keys, s.pts[i], i === win).catch(err => log('puan yazılamadı ' + err.message));
+    logMatch(this.code, s.entries.filter(e => e.human).length, s.entries.filter(e => !e.human).length, s.entries.map((e, i) => ({ n: e.name, uid: e.uid || null, bot: !e.human, pts: s.pts[i], k: s.kills[i], zk: s.zk[i] }))).catch(err => log('maç kaydı yazılamadı ' + err.message));
   }
   tick() {
     if (this.phase === 'lobby') this.tickLobby();
@@ -143,6 +152,7 @@ function onMessage(c, raw) {
   if (m.t === 'hello') {
     if (m.v !== PROTO) return c.ws.send(JSON.stringify({ t: 'err', m: 'version' }));
     c.entry = cleanEntry(m); c.layoutOk = m.layout === LAYOUT_HASH;
+    verifyUser(m.token).then(uid => { c.userId = uid; c.entry.uid = uid; });
     return c.ws.send(JSON.stringify({ t: 'welcome', id: c.id, layoutOk: c.layoutOk }));
   }
   if (!c.entry) return;
@@ -201,4 +211,4 @@ setInterval(() => {
 }, 5);
 
 function log(s) { console.log(new Date().toISOString().slice(11, 19), s); }
-server.listen(PORT, () => log(`GRAVEWHEELS sunucusu :${PORT} (layout ${LAYOUT_HASH})`));
+server.listen(PORT, () => log(`GRAVEWHEELS sunucusu :${PORT} (layout ${LAYOUT_HASH}, veritabanı ${dbEnabled ? 'açık' : 'kapalı'})`));

@@ -72,7 +72,8 @@ export function load() {
   for (const k of Object.keys(s.loadout)) { const it = s.inv.find(i => i.id === s.loadout[k]?.id); if (it) s.loadout[k] = it; else delete s.loadout[k]; }
   return s;
 }
-export function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* depolama yoksa oturum içinde devam */ } }
+let onSave = null; export const setOnSave = f => { onSave = f; };
+export function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* depolama yoksa oturum içinde devam */ } onSave?.(s); }
 export function resetSave() { try { localStorage.removeItem(KEY); } catch (e) { } }
 
 // --------- reklamlar ---------
@@ -149,4 +150,9 @@ export function fakeBoard(key, scale) {
   let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
   const r = () => { h = (h * 1103515245 + 12345) | 0; return ((h >>> 8) & 0xffff) / 0xffff; };
   return FAKE.map(n => ({ name: n, pts: Math.round((20 + r() * 80) * scale) })).sort((a, b) => b.pts - a.pts);
+}
+// Sıralama dönemleri (UTC — sunucu ve istemci aynı anahtarı üretir): 'w2026-12-7' (haftanın pazartesisi), 'm2026-12'
+export function periodKeys(d = new Date()) {
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); t.setUTCDate(t.getUTCDate() - (t.getUTCDay() + 6) % 7);
+  return { week: `w${t.getUTCFullYear()}-${t.getUTCMonth() + 1}-${t.getUTCDate()}`, month: `m${d.getUTCFullYear()}-${d.getUTCMonth() + 1}` };
 }

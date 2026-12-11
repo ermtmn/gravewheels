@@ -8,6 +8,7 @@ import { T, L, setLang, getLang, detectLang, LEGAL } from './lang.js';
 import { pickBots, flag } from './names.js';
 import { createSim, BAL, makeBotEntries, layoutHash } from './sim.js';
 import { createNet } from './net.js';
+import * as S from './supa.js';
 import { roadDist, TER, N as TN, ES as TES } from './world.js';
 
 const $ = id => document.getElementById(id);
@@ -451,7 +452,8 @@ async function goOnline(onLobby) {
     onError: e => toast(T('netErr_' + e) || e),
     onClose: () => { if (NET === net) { NET = null; if (screen === 'hud' || $('screen').style.display !== 'none') { toast(T('disconnected')); leaveToGarage(); } } },
   });
-  await net.connect({ name: myName(), carKey: save.car, loadout: save.loadout, level: save.level, layout: layoutHash(W.colliders) });
+  await S.ensureSession().catch(() => null);
+  await net.connect({ name: myName(), carKey: save.car, loadout: save.loadout, level: save.level, layout: layoutHash(W.colliders), token: S.accessToken() });
   if (!net.layoutOk) console.warn('Sunucu adası istemciyle aynı değil (layout.json güncellenmeli)');
   NET = net; return net;
 }
@@ -737,21 +739,24 @@ $('roomBtn').onclick = () => {
 function renderSlotsHud() { $('hudItems').innerHTML = Object.values(save.loadout).map(it => `<span style="--rc:${rar(it).color}" title="${esc(itemName(it))}">${icon(D.ITEMS[it.type].icon)}</span>`).join(''); }
 
 // sıralama
-function boardList(kind) { const isW = kind === 'week', key = isW ? save.week : save.month, mine = isW ? save.weekPts : save.monthPts; return [...D.fakeBoard(key, isW ? 1 : 4), { name: save.nick || T('you'), pts: mine, me: true }].sort((a, b) => b.pts - a.pts); }
-function openBoard(kind) {
-  const isW = kind === 'week', list = boardList(kind), rank = list.findIndex(r => r.me) + 1;
+// liderlik tablosu: Supabase'ten gerçek puanlar (yalnızca online seriler sayılır)
+async function boardList(kind) {
+  const key = D.periodKeys()[kind];
+  const rows = await S.fetchBoard(key, 100);
+  const me = S.userId();
+  return rows.map(r => ({ name: r.nick, pts: r.pts, me: r.user_id === me }));
+}
+async function openBoard(kind) {
+  const isW = kind === 'week';
   const rw = isW ? [T('rw1w'), T('rw2w'), T('rw3w')] : [T('rw1m'), T('rw2m'), T('rw3m')];
-  openPanel(`<h2>${T('leaderboard')}</h2>${seg('lbTab', [['week', T('weekly')], ['month', T('monthly')]], kind)}
-  <ol class="lb">${list.slice(0, 10).map((r, i) => `<li class="${r.me ? 'me' : ''}"><span>${i + 1}. ${esc(r.name)}</span><b>${r.pts}</b>${i < 3 ? `<em>${rw[i]}</em>` : ''}</li>`).join('')}</ol>
-  <div class="dim small">${T('yourRank', { n: rank })} · ${T('fakeNote')}</div>
-  <div style="display:flex;gap:8px"><button class="btn btn-ghost" id="endPeriod" style="flex:1">${isW ? T('endPeriodW') : T('endPeriodM')}</button><button class="btn btn-sec" id="lbClose" style="flex:1">${T('close')}</button></div>`, () => { });
-  bindSeg('lbTab', v => openBoard(v)); $('lbClose').onclick = closePanel;
-  $('endPeriod').onclick = () => {
-    const r = boardList(kind).findIndex(x => x.me);
-    if (isW) save.weekPts = 0; else save.monthPts = 0;
-    if (r < 3) { const t = D.REWARDS[isW ? 'week' : 'month'][r], got = []; for (let i = 0; i < t.count; i++) got.push(D.randomItem(t.min, t.max)); if (t.plus) got.push(D.randomItem(t.plus.min, t.plus.max)); save.inv.push(...got); D.save(save); reveal(got, T('periodEnd'), T('periodWin', { n: r + 1 })); }
-    else { D.save(save); openPanel(`<h2>${T('periodEnd')}</h2><div class="banner dim">${T('periodLose', { n: r + 1 })}</div><button class="btn btn-main" id="peOk">${T('ok')}</button>`); $('peOk').onclick = closePanel; }
-  };
+  const frame = body => { openPanel(`<h2>${T('leaderboard')}</h2>${seg('lbTab', [['week', T('weekly')], ['month', T('monthly')]], kind)}${body}<button class="btn btn-sec" id="lbClose">${T('close')}</button>`, () => { }); bindSeg('lbTab', v => openBoard(v)); $('lbClose').onclick = closePanel; };
+  frame(`<div class="dim small" style="text-align:center;padding:24px">${T('loading')}</div>`);
+  let list;
+  try { list = await boardList(kind); } catch (e) { frame(`<div class="banner dim">${T('boardOffline')}</div>`); return; }
+  if (!$('lbTab') || $('lbTab').querySelector('.on')?.dataset.v !== kind) return; // sekme değişti
+  const rank = list.findIndex(r => r.me) + 1;
+  frame(`${list.length ? `<ol class="lb">${list.slice(0, 10).map((r, i) => `<li class="${r.me ? 'me' : ''}"><span>${i + 1}. ${esc(r.name)}</span><b>${r.pts}</b>${i < 3 ? `<em>${rw[i]}</em>` : ''}</li>`).join('')}</ol>` : `<div class="banner dim">${T('boardEmpty')}</div>`}
+  <div class="dim small">${rank ? T('yourRank', { n: rank }) : T('notRanked')} · ${T('boardNote')}</div>`);
 }
 $('boardBtn').onclick = () => openBoard('week');
 $('helpBtn').onclick = () => { openPanel(`<h2>${T('itemsHelp')}</h2><table class="itbl"><tr><th></th><th>${esc(L(D.RARITY[0].name))} / ${esc(L(D.RARITY[1].name))} / ${esc(L(D.RARITY[2].name))}</th></tr>${Object.entries(D.ITEMS).map(([k, v]) => `<tr><td>${icon(v.icon)} ${esc(L(v.name))}<div class="dim small">${esc(L(D.SLOTS[v.slot]))}</div></td><td>${[1, 2, 3].map(l => esc(effectText(k, l))).join('<br>')}</td></tr>`).join('')}</table><div class="small">${T('balanceNote')}</div><div class="dim small">${T('credits')}</div><button class="btn btn-sec" id="hpClose">${T('close')}</button>`, () => { }); $('hpClose').onclick = closePanel; };
@@ -774,7 +779,7 @@ function openSettings() {
   bindSeg('stQ', v => { save.settings.quality = v; D.save(save); applyQuality(); });
   bindSeg('stBlood', v => { save.settings.blood = v === '1'; D.save(save); });
   bindSeg('stVib', v => { save.settings.haptics = v === '1'; D.save(save); vibrate(20); });
-  $('stDel').onclick = () => { openPanel(`<h2>${T('deleteAccount')}</h2><div class="banner dim">${T('deleteConfirm')}</div><div style="display:flex;gap:8px"><button class="btn btn-sec" id="dlNo" style="flex:1">${T('cancel')}</button><button class="btn btn-main" id="dlYes" style="flex:1;background:var(--foe);color:#fff">${T('deleteYes')}</button></div>`); $('dlNo').onclick = openSettings; $('dlYes').onclick = () => { D.resetSave(); save = D.load(); toast(T('deleted')); closePanel(); onboarding(); }; };
+  $('stDel').onclick = () => { openPanel(`<h2>${T('deleteAccount')}</h2><div class="banner dim">${T('deleteConfirm')}</div><div style="display:flex;gap:8px"><button class="btn btn-sec" id="dlNo" style="flex:1">${T('cancel')}</button><button class="btn btn-main" id="dlYes" style="flex:1;background:var(--foe);color:#fff">${T('deleteYes')}</button></div>`); $('dlNo').onclick = openSettings; $('dlYes').onclick = async () => { try { await S.deleteAccount(); } catch (e) { if (S.userId()) { toast(T('deleteFailed')); return; } } D.resetSave(); save = D.load(); toast(T('deleted')); closePanel(); onboarding(); }; };
   $('stAll').onclick = () => { for (const t of Object.keys(D.ITEMS)) for (let l = 1; l <= 3; l++) if (!save.inv.find(i => i.type === t && i.level === l)) save.inv.push(D.newItem(t, l)); D.save(save); toast('✓'); renderGarage(); };
   $('stLv').onclick = () => { const g = D.addXp(save, Array.from({ length: 5 }, (_, i) => D.xpToNext(save.level + i)).reduce((a, b) => a + b, 0) - save.xp); D.save(save); toast(`${T('level')} ${save.level}${g.items.length ? ' · +' + g.items.length : ''}`); renderGarage(); };
   $('stClose').onclick = () => { closePanel(); renderGarage(); };
@@ -799,6 +804,23 @@ function onboarding() {
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); if (screen === 'garage') refreshGarageCar(); if (screen === 'hud') resetJoy(); });
 if (matchMedia('(pointer: coarse)').matches) $('hint').style.display = 'none';
 
+// ---------------- bulut kaydı ----------------
+// İlk açılışta anonim hesap açılır; kayıt her değişiklikte (en geç 5 sn içinde) buluta yazılır.
+// Yeni cihazda yerel kayıt boşsa buluttaki kayıt yüklenir.
+let cloudT = null, cloudReady = false;
+const localSave = D.save;
+D.setOnSave(() => queueCloud());
+function queueCloud() { if (!cloudReady) return; clearTimeout(cloudT); cloudT = setTimeout(() => { S.pushSave(save).catch(() => { }); S.saveProfile(save.nick, save.level).catch(() => { }); }, 5000); }
+async function cloudSync() {
+  try {
+    await S.ensureSession();
+    const remote = await S.pullSave();
+    if (remote?.data?.nick && !save.nick) { save = Object.assign(D.load(), remote.data); localSave(save); applyTexts(); if (screen === 'garage') openGarage(); }
+    cloudReady = true;
+    if (save.nick) { await S.saveProfile(save.nick, save.level); await S.pushSave(save); }
+  } catch (e) { console.warn('bulut kaydı kapalı:', e.message); }
+}
+
 // ---------------- başlat ----------------
 setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('loading');
 (async () => {
@@ -810,6 +832,7 @@ setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('
     SIM = createSim({ colliders: W.colliders, carSpecs: carSpecs(), spawns: W.spawns, ramps: W.ramps });
     for (let i = 0; i < BAL.zombies; i++) makeZombieView(i);
     buildMinimap();
+    cloudSync();
     const roomParam = new URLSearchParams(location.search).get('room');
     if (!save.nick || !save.acceptedTerms) onboarding(); else { openGarage(); if (/^\d{6}$/.test(roomParam || '')) openRoom(roomParam); }
     requestAnimationFrame(tick);
