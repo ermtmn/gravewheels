@@ -1,0 +1,14 @@
+{
+  "name": "gravewheels",
+  "private": true,
+  "version": "0.2.0",
+  "description": "GRAVEWHEELS oyun sunucusu",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "cannon-es": "0.20.0"
+  }
+}

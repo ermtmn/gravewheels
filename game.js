@@ -6,7 +6,8 @@ import { buildWorld, H, islandR } from './world.js';
 import * as D from './data.js';
 import { T, L, setLang, getLang, detectLang, LEGAL } from './lang.js';
 import { pickBots, flag } from './names.js';
-import { createSim, BAL, makeBotEntries } from './sim.js';
+import { createSim, BAL, makeBotEntries, layoutHash } from './sim.js';
+import { createNet } from './net.js';
 import { roadDist, TER, N as TN, ES as TES } from './world.js';
 
 const $ = id => document.getElementById(id);
@@ -371,8 +372,8 @@ const gNow = () => NET ? NET.now() : SIM.now;
 const gRoundStart = () => NET ? NET.roundStart : SIM.roundStart;
 const gZombies = () => NET ? NET.zombies : SIM.zombies;
 function startSeries({ total = 3, players = 6, bots = null } = {}) {
-  series = { round: 0, total, bots: bots || makeBots(players - 1), pts: {}, kills: {}, zk: {} };
-  for (const n of [myName(), ...series.bots.map(b => b.name)]) { series.pts[n] = 0; series.kills[n] = 0; series.zk[n] = 0; }
+  series = { round: 0, total, bots: bots || makeBots(players - 1), pts: {}, kills: {}, zk: {}, cc: {} };
+  for (const b of [myEntry(), ...series.bots]) { series.pts[b.name] = 0; series.kills[b.name] = 0; series.zk[b.name] = 0; series.cc[b.name] = b.cc; }
   startRound();
 }
 function resetRoundVisuals() { spectating = null; $('spectate').style.display = 'none'; clearDebris(); $('feed').innerHTML = ''; $('combo').classList.remove('on'); camInit = false; }
@@ -384,24 +385,33 @@ function startRound() {
   showScreen('hud'); closePanel(); $('roundTxt').textContent = T('match', { r: series.round, t: series.total });
   renderSlotsHud();
 }
-function endRound() {
+function endRound() { // tek oyunculu tur sonu
   running = false;
   const order = SIM.placesOf().map(s => cars[s.id]);
   order.forEach((c, i) => { series.pts[c.name] += D.POINTS[i] || 0; series.kills[c.name] += c.kills; series.zk[c.name] += c.zkills; });
+  const fo = SIM.placeOrder[0]?.outAt;
+  const last = series.round >= series.total;
+  showRoundResults(order, fo != null ? fo - SIM.roundStart : null, last, () => (last ? endSeries() : startRound()));
+}
+// tur sonucu paneli (tek oyunculu ve online ortak). nextIn verilirse sonraki tur sunucuda otomatik başlar.
+function showRoundResults(order, firstOutSec, last, onNext, nextIn) {
   const place = order.indexOf(player) + 1;
-  const firstOut = SIM.placeOrder[0]?.outAt; if (firstOut != null) { save.firstOut.push(Math.round(firstOut - SIM.roundStart)); save.firstOut = save.firstOut.slice(-30); }
+  if (firstOutSec != null) { save.firstOut.push(Math.round(firstOutSec)); save.firstOut = save.firstOut.slice(-30); }
   save.matches++;
   const xp = D.XP.play + D.XP.perPlace * (order.length - place) + D.XP.kill * player.kills + D.XP.zombie * player.zkills;
   const before = { level: save.level, xp: save.xp };
   const gain = D.addXp(save, xp); D.save(save);
-  const rows = order.map((c, i) => `<tr class="${c.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td>${c.cc ? flag(c.cc) + ' ' : ''}${esc(c.name)}</td><td>${c.kills}</td><td>${c.zkills}</td><td>+${D.POINTS[i] || 0}</td><td>${series.pts[c.name]}</td></tr>`).join('');
-  const last = series.round >= series.total;
+  const rows = order.map((c, i) => `<tr class="${c.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td>${c.cc ? flag(c.cc) + ' ' : ''}${esc(c.name)}${c.human && !c.isPlayer ? ' <span class="dim small">●</span>' : ''}</td><td>${c.kills}</td><td>${c.zkills}</td><td>+${D.POINTS[i] || 0}</td><td>${series.pts[c.name]}</td></tr>`).join('');
+  const label = last ? T('seriesResult') : T('nextMatch', { r: series.round + 1, t: series.total });
   openPanel(`<h2 class="${place === 1 ? 'gold' : ''}">${place === 1 ? T('won') : T('place', { n: place })}</h2>
     <table class="res"><tr><th>#</th><th>${T('thPlayer')}</th><th>${T('thKills')}</th><th>${T('thZombies')}</th><th>${T('thPts')}</th><th>${T('thSeries')}</th></tr>${rows}</table>
     ${xpBlock(before, xp, gain)}
-    <button class="btn btn-main" id="resNext">${last ? T('seriesResult') : T('nextMatch', { r: series.round + 1, t: series.total })}</button>`);
+    <button class="btn btn-main" id="resNext">${label}${nextIn ? ` · <span id="resLeft">${nextIn}</span>` : ''}</button>`);
   animateXp(before, gain);
-  $('resNext').onclick = () => (last ? endSeries() : startRound());
+  if (nextIn) { // online: sonraki tur sunucu tarafından başlatılır, buton sadece geri sayım gösterir
+    let left = nextIn; const iv = setInterval(() => { left--; const el = $('resLeft'); if (!el) return clearInterval(iv); el.textContent = Math.max(0, left); if (left <= 0) clearInterval(iv); }, 1000);
+    $('resNext').onclick = () => toast(T('waitNext'));
+  } else $('resNext').onclick = onNext;
 }
 function xpBlock(before, xp, gain) {
   return `<div class="xp"><div class="xprow"><span>${T('level')} <b id="xpLvl">${before.level}</b></span><b style="color:var(--amber)">${T('xpGained', { n: xp })}</b></div><div class="xpbar"><i id="xpFill" style="width:${before.xp / D.xpToNext(before.level) * 100}%"></i></div>
@@ -409,9 +419,9 @@ function xpBlock(before, xp, gain) {
 }
 function animateXp(before, gain) { requestAnimationFrame(() => setTimeout(() => { const f = $('xpFill'); if (!f) return; if (gain.levels.length) { f.style.width = '100%'; setTimeout(() => { if (!$('xpFill')) return; $('xpLvl').textContent = save.level; f.style.transition = 'none'; f.style.width = '0'; requestAnimationFrame(() => { f.style.transition = ''; f.style.width = (save.xp / D.xpToNext(save.level) * 100) + '%'; }); }, 1000); } else f.style.width = (save.xp / D.xpToNext(save.level) * 100) + '%'; }, 60)); }
 function endSeries() {
-  const me = myName();
-  const tbl = Object.keys(series.pts).map(n => ({ n, p: series.pts[n], k: series.kills[n], cc: series.bots.find(b => b.name === n)?.cc })).sort((a, b) => b.p - a.p || b.k - a.k);
-  const won = tbl[0].n === me, myPts = series.pts[me];
+  const me = player ? player.name : myName();
+  const tbl = Object.keys(series.pts).map(n => ({ n, p: series.pts[n], k: series.kills[n], cc: series.cc[n] })).sort((a, b) => b.p - a.p || b.k - a.k);
+  const won = tbl[0].n === me, myPts = series.pts[me] || 0;
   save.weekPts += myPts; save.monthPts += myPts;
   let reward = null, gain = { levels: [], badges: [], items: [] }, before = { level: save.level, xp: save.xp };
   if (won) { save.seriesWon++; reward = D.randomItem(D.REWARDS.series.min, D.REWARDS.series.max); save.inv.push(reward); gain = D.addXp(save, D.XP.series); }
@@ -424,38 +434,110 @@ function endSeries() {
   if (won) animateXp(before, gain);
   $('resNext').onclick = () => leaveToGarage();
 }
-function leaveToGarage() { running = false; series = null; if (SIM) SIM.running = false; if (NET) { NET.leave(); NET = null; } clearCarViews(); player = null; spectating = null; closePanel(); openGarage(); }
+function leaveToGarage() { running = false; series = null; if (SIM) SIM.running = false; if (NET) { const n = NET; NET = null; n.leave(); } clearInterval(mmTimer); clearCarViews(); player = null; spectating = null; closePanel(); openGarage(); }
+
+// ---------------- online ----------------
+// Sunucu adresi: ?server=... ile değiştirilebilir; yerelde localhost
+const SERVER_URL = new URLSearchParams(location.search).get('server') || (/^(localhost|127\.)/.test(location.hostname) ? 'ws://localhost:2567' : 'wss://gravewheels-server.onrender.com');
+let lobbyCb = null;
+async function goOnline(onLobby) {
+  if (NET && NET.connected) { lobbyCb = onLobby; return NET; }
+  lobbyCb = onLobby;
+  const net = createNet(SERVER_URL, {
+    onLobby: m => lobbyCb?.(m),
+    onRound: m => onlineRound(m),
+    onEvent: e => handleEvent(e),
+    onRoundEnd: m => onlineRoundEnd(m),
+    onError: e => toast(T('netErr_' + e) || e),
+    onClose: () => { if (NET === net) { NET = null; if (screen === 'hud' || $('screen').style.display !== 'none') { toast(T('disconnected')); leaveToGarage(); } } },
+  });
+  await net.connect({ name: myName(), carKey: save.car, loadout: save.loadout, level: save.level, layout: layoutHash(W.colliders) });
+  if (!net.layoutOk) console.warn('Sunucu adası istemciyle aynı değil (layout.json güncellenmeli)');
+  NET = net; return net;
+}
+function onlineRound(m) {
+  lobbyCb = null; closePanel(); clearInterval(mmTimer);
+  if (m.round === 1 || !series) { series = { round: 0, total: m.total, pts: {}, kills: {}, zk: {}, cc: {} }; for (const c of m.cars) { series.pts[c.name] = 0; series.kills[c.name] = 0; series.zk[c.name] = 0; series.cc[c.name] = c.cc; } }
+  series.round = m.round; series.total = m.total;
+  resetRoundVisuals(); buildCarViews(NET.cars, m.me);
+  running = true; showScreen('hud'); $('roundTxt').textContent = T('match', { r: m.round, t: m.total }); renderSlotsHud();
+}
+function onlineRoundEnd(m) {
+  running = false;
+  for (const c of cars) { series.pts[c.name] = m.pts[c.id]; series.kills[c.name] = m.kills[c.id]; }
+  const order = m.order.map(o => cars[o.id]);
+  showRoundResults(order, m.firstOut, m.last, null, m.last ? null : m.next);
+  if (m.last) { $('resNext').onclick = () => { const n = NET; NET = null; n?.leave(); endSeries(); }; }
+}
 
 // ---------------- eşleşme ve oda ----------------
 let mmTimer = null;
-function openMatchmaking() {
-  const n = 6; let left = 30;
+function lobbyCards(list, size) {
+  return `<div class="slots8">${Array.from({ length: 8 }, (_, i) => { const p = list[i]; return p ? `<div class="pcard fill ${p.you ? 'me' : ''}">${p.cc ? `<span class="fl">${flag(p.cc)}</span>` : ''}<b>${esc(p.name)}</b>${p.level ? `<span class="dim">${T('level')} ${p.level}</span>` : ''}</div>` : i < size ? `<div class="pcard"><span class="dim">${T('waiting')}</span></div>` : `<div class="pcard" style="opacity:.3"></div>`; }).join('')}</div>`;
+}
+async function openMatchmaking() {
+  openPanel(`<h2>${T('connecting')}</h2><div class="dim small" style="text-align:center">${T('connectingNote')}</div>${lobbyCards([{ name: myName(), level: save.level, you: true }], 6)}<button class="btn btn-sec" id="mmCancel">${T('cancel')}</button>`);
+  $('mmCancel').onclick = () => leaveToGarage();
+  try {
+    await goOnline(m => {
+      const left = m.left ?? 0;
+      openPanel(`<h2>${T('searching')}</h2><div class="big" id="mmLeft">0:${String(left).padStart(2, '0')}</div><div class="dim small" style="text-align:center">${T('botsFillIn', { s: left })} · ${T('onlineCount', { n: m.players.length })}</div>${lobbyCards(m.players, 6)}<div style="display:flex;gap:8px"><button class="btn btn-sec" id="mmCancel" style="flex:1">${T('cancel')}</button>${m.early ? `<button class="btn btn-ghost" id="mmNow" style="flex:1">${T('startNow')}</button>` : ''}</div>`);
+      $('mmCancel').onclick = () => leaveToGarage();
+      if ($('mmNow')) $('mmNow').onclick = () => NET?.send({ t: 'start' });
+    });
+    if (!$('mmCancel')) return; // kullanıcı vazgeçti
+    NET.send({ t: 'quick' });
+  } catch (e) {
+    console.warn('online olmadı', e);
+    if (!$('mmCancel')) return;
+    NET = null; offlineMatchmaking(true);
+  }
+}
+// sunucuya ulaşılamazsa: botlarla tek oyunculu
+function offlineMatchmaking(fallback) {
+  const n = 6; let left = fallback ? 3 : 30;
   const bots = makeBots(n - 1);
-  const cards = () => `<div class="slots8">${Array.from({ length: 8 }, (_, i) => i === 0 ? `<div class="pcard fill me"><b>${esc(myName())}</b><span class="dim">${T('level')} ${save.level}</span></div>` : i < n ? `<div class="pcard" id="pc${i}"><span class="dim">${T('waiting')}</span></div>` : `<div class="pcard" style="opacity:.3"></div>`).join('')}</div>`;
-  openPanel(`<h2>${T('searching')}</h2><div class="big" id="mmLeft">0:30</div><div class="dim small" style="text-align:center" id="mmNote">${T('botsFillIn', { s: left })}</div>${cards()}<div style="display:flex;gap:8px"><button class="btn btn-sec" id="mmCancel" style="flex:1">${T('cancel')}</button><button class="btn btn-ghost" id="mmNow" style="flex:1">${T('startNow')}</button></div>`);
-  const fillAndGo = () => { clearInterval(mmTimer); let i = 1; const step = () => { if (i < n) { const b = bots[i - 1], el = $('pc' + i); if (el) { el.className = 'pcard fill'; el.innerHTML = `<span class="fl">${flag(b.cc)}</span><b>${esc(b.name)}</b>`; } i++; setTimeout(step, 140); } else setTimeout(() => startSeries({ players: n, bots }), 500); }; step(); };
-  mmTimer = setInterval(() => { left--; if (!$('mmLeft')) { clearInterval(mmTimer); return; } $('mmLeft').textContent = `0:${String(left).padStart(2, '0')}`; $('mmNote').textContent = T('botsFillIn', { s: left }); if (left <= 0) fillAndGo(); }, 1000);
+  openPanel(`<h2>${fallback ? T('offlineTitle') : T('searching')}</h2><div class="big" id="mmLeft">0:${String(left).padStart(2, '0')}</div><div class="dim small" style="text-align:center" id="mmNote">${fallback ? T('offlineNote') : T('botsFillIn', { s: left })}</div>${lobbyCards([{ name: myName(), level: save.level, you: true }], n)}<div style="display:flex;gap:8px"><button class="btn btn-sec" id="mmCancel" style="flex:1">${T('cancel')}</button><button class="btn btn-ghost" id="mmNow" style="flex:1">${T('startNow')}</button></div>`);
+  const cards = [...document.querySelectorAll('#panel .pcard')];
+  const fillAndGo = () => { clearInterval(mmTimer); let i = 1; const step = () => { if (i < n) { const b = bots[i - 1], el = cards[i]; if (el) { el.className = 'pcard fill'; el.innerHTML = `<span class="fl">${flag(b.cc)}</span><b>${esc(b.name)}</b>`; } i++; setTimeout(step, 140); } else setTimeout(() => startSeries({ players: n, bots }), 500); }; step(); };
+  clearInterval(mmTimer);
+  mmTimer = setInterval(() => { left--; if (!$('mmLeft')) { clearInterval(mmTimer); return; } $('mmLeft').textContent = `0:${String(Math.max(0, left)).padStart(2, '0')}`; if (!fallback) $('mmNote').textContent = T('botsFillIn', { s: left }); if (left <= 0) fillAndGo(); }, 1000);
   $('mmCancel').onclick = () => { clearInterval(mmTimer); closePanel(); };
   $('mmNow').onclick = fillAndGo;
 }
-function openRoom() {
-  const code = String(Math.floor(100000 + Math.random() * 900000)), link = `https://azaleasan.com/gravewheels/room/${code}`;
-  const cfg = { players: 6, bots: true, total: 3 };
-  const draw = () => {
-    openPanel(`<h2>${T('roomTitle')}</h2><div class="dim small" style="text-align:center">${T('roomCode')}</div><div class="code">${code}</div>
+async function openRoom(joinCode) {
+  openPanel(`<h2>${T('roomTitle')}</h2><div class="dim small" style="text-align:center">${T('connecting')}</div><button class="btn btn-sec" id="rmCancel">${T('cancel')}</button>`);
+  $('rmCancel').onclick = () => leaveToGarage();
+  let room = null;
+  const draw = m => {
+    room = m; const cfg = m.cfg, link = `${location.origin}${location.pathname}?room=${m.code}`;
+    openPanel(`<h2>${T('roomTitle')}</h2><div class="dim small" style="text-align:center">${T('roomCode')}</div><div class="code">${m.code}</div>
       <button class="btn btn-sec" id="rmCopy">${T('copyLink')}</button>
-      <div class="opt"><span>${T('players')}</span>${seg('rmP', [2, 3, 4, 5, 6, 7, 8].map(v => [v, v]), cfg.players)}</div>
+      ${m.owner ? `<div class="opt"><span>${T('players')}</span>${seg('rmP', [2, 3, 4, 5, 6, 7, 8].map(v => [v, v]), cfg.players)}</div>
       <div class="opt"><span>${T('fillBots')}</span>${seg('rmB', [[1, T('on')], [0, T('off')]], cfg.bots ? 1 : 0)}</div>
-      <div class="opt"><span>${T('matchCount')}</span>${seg('rmM', [[1, 1], [3, 3], [5, 5]], cfg.total)}</div>
-      <div class="slots8">${Array.from({ length: cfg.players }, (_, i) => i === 0 ? `<div class="pcard fill me"><b>${esc(myName())}</b></div>` : `<div class="pcard"><span class="dim">${cfg.bots ? 'BOT' : T('waiting')}</span></div>`).join('')}</div>
-      <div class="dim small">${T('roomNote')}</div>
-      <div style="display:flex;gap:8px"><button class="btn btn-sec" id="rmCancel" style="flex:1">${T('cancel')}</button><button class="btn btn-main" id="rmStart" style="flex:2" ${cfg.bots ? '' : 'disabled'}>${T('startMatch')}</button></div>`);
-    bindSeg('rmP', v => { cfg.players = +v; draw(); }); bindSeg('rmB', v => { cfg.bots = v === '1'; draw(); }); bindSeg('rmM', v => { cfg.total = +v; });
+      <div class="opt"><span>${T('matchCount')}</span>${seg('rmM', [[1, 1], [3, 3], [5, 5]], cfg.total)}</div>` : `<div class="dim small" style="text-align:center">${T('roomGuest', { p: cfg.players, m: cfg.total })}</div>`}
+      ${lobbyCards(m.players.concat(cfg.bots ? Array.from({ length: Math.max(0, cfg.players - m.players.length) }, () => ({ name: 'BOT' })) : []), cfg.players)}
+      <div class="dim small">${m.owner ? T('roomNoteOnline') : T('roomWaitOwner')}</div>
+      <div style="display:flex;gap:8px"><button class="btn btn-sec" id="rmCancel" style="flex:1">${T('leave')}</button>${m.owner ? `<button class="btn btn-main" id="rmStart" style="flex:2" ${cfg.bots || m.players.length >= 2 ? '' : 'disabled'}>${T('startMatch')}</button>` : ''}</div>`);
+    if (m.owner) { const send = c => NET.send({ t: 'cfg', cfg: { ...room.cfg, ...c } }); bindSeg('rmP', v => send({ players: +v })); bindSeg('rmB', v => send({ bots: v === '1' })); bindSeg('rmM', v => send({ total: +v })); $('rmStart').onclick = () => NET.send({ t: 'start' }); }
     $('rmCopy').onclick = () => { navigator.clipboard?.writeText(link).then(() => toast(T('copied')), () => toast(link)); };
-    $('rmCancel').onclick = closePanel;
-    $('rmStart').onclick = () => startSeries({ total: cfg.total, players: cfg.players });
+    $('rmCancel').onclick = () => leaveToGarage();
   };
-  draw();
+  try {
+    await goOnline(draw);
+    if (!$('rmCancel')) return;
+    NET.send(joinCode ? { t: 'join', code: joinCode } : { t: 'create', cfg: { players: 6, bots: true, total: 3 } });
+  } catch (e) {
+    if (!$('rmCancel')) return;
+    NET = null; toast(T('offlineNote'));
+    // sunucu yoksa eski tek oyunculu oda
+    startSeries({ total: 3, players: 6 });
+  }
+}
+function openJoin() {
+  openPanel(`<h2>${T('joinTitle')}</h2><input id="jnCode" class="txt" inputmode="numeric" maxlength="6" placeholder="123456" style="text-align:center;font-size:28px;letter-spacing:6px"><div style="display:flex;gap:8px"><button class="btn btn-sec" id="jnCancel" style="flex:1">${T('cancel')}</button><button class="btn btn-main" id="jnGo" style="flex:2">${T('join')}</button></div>`);
+  $('jnCancel').onclick = closePanel;
+  $('jnGo').onclick = () => { const c = $('jnCode').value.replace(/\D/g, ''); if (c.length === 6) openRoom(c); else toast(T('codeInvalid')); };
 }
 
 // ---------------- izleme modu (elenince) ----------------
@@ -466,9 +548,14 @@ function startSpectate() {
 }
 function nextSpectate() { const alive = cars.filter(c => c.alive); if (!alive.length) return; const i = alive.indexOf(spectating); spectating = alive[(i + 1) % alive.length]; $('specName').textContent = spectating.name; }
 $('specNext').onclick = nextSpectate;
-$('specLeave').onclick = () => { endRound(); };
+$('specLeave').onclick = () => { if (NET) leaveToGarage(); else endRound(); };
 $('pauseBtn').onclick = () => {
-  if (!running) return; running = false;
+  if (!running) return;
+  if (NET) { // online maçta oyun durmaz
+    openPanel(`<h2>${T('menu')}</h2><div class="dim small" style="text-align:center">${T('onlineNoPause')}</div><button class="btn btn-main" id="psRes">${T('resume')}</button><button class="btn btn-sec" id="psLeave">${T('leaveMatch')}</button>`);
+    $('psRes').onclick = closePanel; $('psLeave').onclick = () => leaveToGarage(); return;
+  }
+  running = false;
   openPanel(`<h2>${T('pause')}</h2><button class="btn btn-main" id="psRes">${T('resume')}</button><button class="btn btn-sec" id="psLeave">${T('leaveMatch')}</button>`);
   $('psRes').onclick = () => { closePanel(); running = true; last = performance.now(); };
   $('psLeave').onclick = () => leaveToGarage();
@@ -575,7 +662,7 @@ let frameN = 0;
 function tick(t) {
   const dt = Math.min(.05, (t - last) / 1000); last = t; now += dt;
   if (screen === 'garage') garageRender(dt);
-  else if (screen === 'hud') { if (NET) NET.update(dt); else if (running) step(dt); render(dt); }
+  else if (screen === 'hud') { if (NET) { NET.update(dt, player && player.alive && running ? playerInput() : [0, 0, false]); if (running && player && !player.alive) startSpectate(); } else if (running) step(dt); render(dt); }
   requestAnimationFrame(tick);
 }
 
@@ -643,7 +730,10 @@ $('dailyBtn').onclick = () => {
 $('prevCar').onclick = () => { const k = Object.keys(D.CARS); save.car = k[(k.indexOf(save.car) + k.length - 1) % k.length]; D.save(save); renderGarage(); refreshGarageCar(); };
 $('nextCar').onclick = () => { const k = Object.keys(D.CARS); save.car = k[(k.indexOf(save.car) + 1) % k.length]; D.save(save); renderGarage(); refreshGarageCar(); };
 $('playBtn').onclick = () => openMatchmaking();
-$('roomBtn').onclick = () => openRoom();
+$('roomBtn').onclick = () => {
+  openPanel(`<h2>${T('roomChoose')}</h2><button class="btn btn-main" id="rcNew">${T('roomCreate')}</button><button class="btn btn-sec" id="rcJoin">${T('roomJoin')}</button><button class="btn btn-ghost" id="rcX">${T('cancel')}</button>`);
+  $('rcNew').onclick = () => openRoom(); $('rcJoin').onclick = openJoin; $('rcX').onclick = closePanel;
+};
 function renderSlotsHud() { $('hudItems').innerHTML = Object.values(save.loadout).map(it => `<span style="--rc:${rar(it).color}" title="${esc(itemName(it))}">${icon(D.ITEMS[it.type].icon)}</span>`).join(''); }
 
 // sıralama
@@ -720,7 +810,8 @@ setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('
     SIM = createSim({ colliders: W.colliders, carSpecs: carSpecs(), spawns: W.spawns, ramps: W.ramps });
     for (let i = 0; i < BAL.zombies; i++) makeZombieView(i);
     buildMinimap();
-    if (!save.nick || !save.acceptedTerms) onboarding(); else openGarage();
+    const roomParam = new URLSearchParams(location.search).get('room');
+    if (!save.nick || !save.acceptedTerms) onboarding(); else { openGarage(); if (/^\d{6}$/.test(roomParam || '')) openRoom(roomParam); }
     requestAnimationFrame(tick);
   } catch (e) { $('loadTxt').textContent = T('loadError', { e: e.message }); console.error(e); }
 })();
