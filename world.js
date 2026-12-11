@@ -46,7 +46,7 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) heights[j * N + i] = H(i * ES - HALFT, j * ES - HALFT);
 
   // ---- dokular: kodla üretilen, tekrarlanan, keskin dokular ----
-  const tex = makeTextures(opts.texSize);
+  const tex = makeTextures(opts.texSize, opts.photos || {});
   // ---- arazi: her köşeye çimen/kum/kaya/toprak ağırlığı (splat) ----
   const geo = new THREE.PlaneGeometry(TER, TER, N - 1, N - 1); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, splat = new Float32Array(pos.count * 4);
@@ -54,7 +54,7 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
     const x = pos.getX(k), z = pos.getZ(k), h = H(x, z); pos.setY(k, h);
     const slope = Math.hypot(H(x + 1, z) - h, H(x, z + 1) - h), a = Math.atan2(z, x), sR = Math.hypot(x, z) / islandR(a);
     let rock = smooth((slope - .45) / .3), sand = Math.max(smooth((sR - .76) / .07) * (1 - cliffMask(a)), smooth((.9 - h) / .7)) * (1 - rock);
-    const dirtN = vnoise(x * .06 + 40, z * .06), dirt = smooth((dirtN - .66) / .12) * (1 - sand) * (1 - rock);
+    const dirtN = vnoise(x * .06 + 40, z * .06), dirt = smooth((dirtN - .72) / .1) * .85 * (1 - sand) * (1 - rock);
     const grass = Math.max(0, 1 - rock - sand - dirt);
     splat.set([grass, sand, rock, dirt], k * 4);
   }
@@ -62,13 +62,13 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
   geo.computeVertexNormals();
   const tMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .95, metalness: 0 });
   tMat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { tGrass: { value: tex.grass }, tSand: { value: tex.sand }, tRock: { value: tex.rock }, tDirt: { value: tex.dirt }, tMacro: { value: tex.macro } });
+    Object.assign(sh.uniforms, { tGrass: { value: tex.grass }, tGrass2: { value: tex.grass2 }, tSand: { value: tex.sand }, tRock: { value: tex.rock }, tDirt: { value: tex.dirt }, tMacro: { value: tex.macro } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 splat; varying vec4 vSplat; varying vec3 vWP;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tGrass, tSand, tRock, tDirt, tMacro; varying vec4 vSplat; varying vec3 vWP;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tGrass, tGrass2, tSand, tRock, tDirt, tMacro; varying vec4 vSplat; varying vec3 vWP;')
       .replace('#include <map_fragment>', `
         vec2 tuv = vWP.xz / 3.2;
-        vec3 g = mix(texture2D(tGrass, tuv).rgb, texture2D(tGrass, tuv * .27 + .41).rgb, .4);
+        vec3 g = texture2D(tGrass, tuv).rgb; vec3 g2 = texture2D(tGrass2, vWP.xz / 11.0).rgb; float gm = smoothstep(.35, .75, texture2D(tMacro, vWP.xz / 60.0).r); g = mix(g, g2, .2 + gm * .35); g *= vec3(.72, .98, .6); float gl = dot(g, vec3(.33)); g = mix(vec3(gl), g, 1.15);
         vec3 s = mix(texture2D(tSand, tuv * .8).rgb, texture2D(tSand, tuv * .19 + .7).rgb, .35);
         vec3 r = texture2D(tRock, vec2(vWP.x + vWP.z, vWP.y * 1.6) / 4.5).rgb;
         vec3 d = texture2D(tDirt, tuv).rgb;
@@ -94,13 +94,13 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
       for (const side of [-1, 1]) { const x = a[0] + nx * width / 2 * side, z = a[1] + nz * width / 2 * side; P.push(x, Math.max(H(x, z), H(a[0], a[1])) + .06, z); UV.push(side < 0 ? 0 : 1, v / width); }
     }
     const segs = closed ? n : n - 1;
-    for (let i = 0; i < segs; i++) { const a = i * 2, b = ((i + 1) % n) * 2; I.push(a, b, a + 1, a + 1, b, b + 1); }
+    for (let i = 0; i < segs; i++) { const a = i * 2, b = ((i + 1) % n) * 2; I.push(a, a + 1, b, a + 1, b + 1, b); }
     if (closed) { /* son halkada UV dikişini kapat: son noktayı tekrarla */ }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); g.setIndex(I); g.computeVertexNormals();
     return g;
   }
-  const roadMat = new THREE.MeshStandardMaterial({ map: tex.road, roughness: .85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const shoulderMat = new THREE.MeshStandardMaterial({ map: tex.gravel, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const roadMat = new THREE.MeshStandardMaterial({ map: tex.road, normalMap: tex.roadN, roughness: .85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const shoulderMat = new THREE.MeshStandardMaterial({ map: tex.gravel, normalMap: tex.gravelN, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const ringPts = []; for (let k = 0; k <= 720; k++) { const a = k / 720 * Math.PI * 2, R = islandR(a) * RING; ringPts.push([Math.cos(a) * R, Math.sin(a) * R]); }
   const crossLines = [];
   for (const [ax, az] of [[1, 0], [0, 1]]) { const R1 = islandR(Math.atan2(az, ax)) * .9, R2 = islandR(Math.atan2(-az, -ax)) * .9, pts = []; for (let t = -R2; t <= R1; t += 1.5) pts.push([ax * t, az * t]); crossLines.push(pts); }
@@ -296,7 +296,8 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
 }
 
 // ---------------- kodla üretilen tekrarlanan dokular ----------------
-function makeTextures(S = 512) {
+function makeTextures(S = 512, ph = {}) {
+  const fromImg = (img, s = S, srgb = true) => { const c = document.createElement('canvas'); c.width = c.height = Math.min(s, img.width); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   const P = 8; // gürültü periyodu (doku kenarları birleşsin diye)
   const hp = (x, y) => { x = ((x % P) + P) % P; y = ((y % P) + P) % P; return hash(x * 7 + 3, y * 13 + 5); };
   const tn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf); return lerp(lerp(hp(xi, yi), hp(xi + 1, yi), u), lerp(hp(xi, yi + 1), hp(xi + 1, yi + 1), u), v); };
@@ -317,13 +318,15 @@ function makeTextures(S = 512) {
   const macro = rep(make(256, 256, (x, y) => { const n = tf(x * .7, y * .7, 3); return [110 + n * 60, 120 + n * 55, 110 + n * 40]; }));
   const gravel = rep(make(256, 256, (x, y) => { const n = tf(x * 3, y * 3, 3), p = hash(Math.floor(x * 30), Math.floor(y * 30)); const v = 120 + n * 40 + (p - .5) * 50; return [v + 6, v, v - 10]; }));
   // asfalt: u = yol genişliği (0..1), v = boyunca (1 doku = 8 m)
-  const road = make(512, 512, (x, y) => { const n = tf(x * 3, y * 3, 3), gr = hash(Math.floor(x * 90), Math.floor(y * 90)); const v = 58 + n * 22 + (gr > .9 ? 26 : gr < .06 ? -14 : 0); return [v, v + 2, v + 6]; }, (g, w, h) => {
+  const road = ph.road ? canvasTex(1024, 1024, (g, w, h) => { g.drawImage(ph.road, 0, 0, w, h); g.globalAlpha = .9; g.fillStyle = '#e9e9e2'; g.fillRect(w * .045, 0, w * .022, h); g.fillRect(w * .933, 0, w * .022, h); g.fillStyle = '#f0c232'; g.fillRect(w * .492, h * .08, w * .016, h * .42); g.fillRect(w * .492, h * .58, w * .016, h * .34); g.globalAlpha = 1; }) : make(512, 512, (x, y) => { const n = tf(x * 3, y * 3, 3), gr = hash(Math.floor(x * 90), Math.floor(y * 90)); const v = 58 + n * 22 + (gr > .9 ? 26 : gr < .06 ? -14 : 0); return [v, v + 2, v + 6]; }, (g, w, h) => {
     g.fillStyle = '#e9e9e2'; g.fillRect(w * .045, 0, w * .022, h); g.fillRect(w * .933, 0, w * .022, h);
     g.fillStyle = '#f0c232'; g.fillRect(w * .492, h * .08, w * .016, h * .42); g.fillRect(w * .492, h * .58, w * .016, h * .34);
     g.globalAlpha = .18; g.fillStyle = '#000'; for (let i = 0; i < 40; i++) { g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 8 + Math.random() * 30, 4 + Math.random() * 12, Math.random() * 3, 0, 6.28); g.fill(); } g.globalAlpha = 1;
   });
   road.wrapS = THREE.ClampToEdgeWrapping; road.wrapT = THREE.RepeatWrapping; road.anisotropy = 8;
-  const plaza = rep(make(512, 512, (x, y) => { const n = tf(x * 2, y * 2, 3); const v = 150 + n * 40; return [v, v - 6, v - 16]; }, (g, w, h) => { g.strokeStyle = 'rgba(40,36,30,.55)'; g.lineWidth = 3; const st = w / 8; for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * st, 0); g.lineTo(i * st, h); g.stroke(); for (let j = 0; j <= 8; j++) { g.beginPath(); g.moveTo(i * st + (j % 2) * st / 2, j * st); g.lineTo(i * st + st + (j % 2) * st / 2, j * st); g.stroke(); } } }));
+  const plaza = ph.gravel ? rep(canvasTex(1024, 1024, (g, w, h) => { g.drawImage(ph.gravel, 0, 0, w, h); g.strokeStyle = 'rgba(30,28,24,.6)'; g.lineWidth = 4; const st = w / 8; for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * st, 0); g.lineTo(i * st, h); g.stroke(); for (let j = 0; j <= 8; j++) { g.beginPath(); g.moveTo(i * st + (j % 2) * st / 2, j * st); g.lineTo(i * st + st + (j % 2) * st / 2, j * st); g.stroke(); } } })) : rep(make(512, 512, (x, y) => { const n = tf(x * 2, y * 2, 3); const v = 150 + n * 40; return [v, v - 6, v - 16]; }, (g, w, h) => { g.strokeStyle = 'rgba(40,36,30,.55)'; g.lineWidth = 3; const st = w / 8; for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * st, 0); g.lineTo(i * st, h); g.stroke(); for (let j = 0; j <= 8; j++) { g.beginPath(); g.moveTo(i * st + (j % 2) * st / 2, j * st); g.lineTo(i * st + st + (j % 2) * st / 2, j * st); g.stroke(); } } }));
   plaza.repeat.set(5, 5);
-  return { grass, sand, rock, dirt, macro, gravel, road, plaza };
+  const P2 = n => ph[n] ? fromImg(ph[n]) : null;
+  return { grass: P2('grass') || grass, grass2: P2('grass2') || grass, sand: P2('sand') || sand, rock: P2('rock') || rock, dirt: P2('dirt') || dirt, macro, gravel: P2('gravel') || gravel, road, plaza,
+    roadN: ph.road_n ? fromImg(ph.road_n, 1024, false) : null, gravelN: ph.gravel_n ? fromImg(ph.gravel_n, 1024, false) : null };
 }

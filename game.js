@@ -22,11 +22,15 @@ const ASSETS = ['car_Pickup', 'car_Pickup_Armored', 'car_Sports', 'car_Sports_Ar
   'isl_palm-detailed-straight', 'isl_palm-detailed-bend', 'isl_palm-bend', 'isl_rocks-a', 'isl_rocks-b', 'isl_rocks-c', 'isl_rocks-sand-a', 'isl_rocks-sand-b', 'isl_ship-wreck', 'isl_boat-row-large', 'isl_tower-watch',
   'nat_DeadTree_1', 'nat_DeadTree_2', 'nat_DeadTree_3', 'nat_Rock_Medium_1', 'nat_Rock_Medium_2', 'nat_Rock_Medium_3', 'nat_Grass_Common_Tall'];
 const A = {};
+const PHOTO_TEX = ['grass', 'grass2', 'sand', 'rock', 'dirt', 'gravel', 'gravel_n', 'road', 'road_n'], PHOTOS = {};
 async function loadAll() {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   let done = 0;
   const map = await fetch('assets.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
   await Promise.all(ASSETS.map(n => (map[n] ? loader.loadAsync(map[n]).catch(() => loader.loadAsync(`assets/${n}.glb`)) : loader.loadAsync(`assets/${n}.glb`)).then(g => { A[n] = g; done++; $('loadBar').style.width = (done / ASSETS.length * 100) + '%'; $('loadTxt').textContent = T('loadingModels', { n: done, t: ASSETS.length }); })));
+  // fotoğraf dokuları (Poly Haven, CC0) — yüklenemezse kodla üretilenler kullanılır
+  const img = src => new Promise(res => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+  await Promise.all(PHOTO_TEX.map(async n => { const k = 'tex_' + n; let i = map[k] ? await img(map[k]) : null; if (!i) i = await img(`assets/tex/${n}.jpg`); if (i) PHOTOS[n] = i; }));
 }
 
 // ---------------- render ----------------
@@ -918,7 +922,7 @@ setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('
     await loadAll();
     $('loadTxt').textContent = T('buildingIsland');
     await new Promise(r => setTimeout(r, 30));
-    const q = applyQuality(); W = buildWorld(scene, world, A, mats, q === 'low' ? { texSize: 256, grass: 4000, waterSeg: 100 } : q === 'medium' ? { texSize: 512, grass: 10000, waterSeg: 160 } : { texSize: 512, grass: 18000, waterSeg: 220 });
+    const q = applyQuality(); W = buildWorld(scene, world, A, mats, q === 'low' ? { photos: PHOTOS, texSize: 512, grass: 4000, waterSeg: 100 } : q === 'medium' ? { photos: PHOTOS, texSize: 1024, grass: 10000, waterSeg: 160 } : { photos: PHOTOS, texSize: 1024, grass: 18000, waterSeg: 220 });
     for (const p of W.dynamic) p.start = { p: p.body.position.clone(), q: p.body.quaternion.clone() };
     for (let i = 0; i < 34; i++) makeZombie(i);
     buildMinimap();
@@ -926,4 +930,4 @@ setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('
     requestAnimationFrame(tick);
   } catch (e) { $('loadTxt').textContent = T('loadError', { e: e.message }); console.error(e); }
 })();
-window.__g = { advance(sec) { const n = Math.round(sec * 60); for (let i = 0; i < n && running; i++) { now += 1 / 60; step(1 / 60); } }, get player() { return player; }, cars, zombies, startSeries, get screen() { return screen; }, world, save: () => save, setSave(s) { save = s; }, get running() { return running; } };
+window.__g = { scene, camera, renderer, advance(sec) { const n = Math.round(sec * 60); for (let i = 0; i < n && running; i++) { now += 1 / 60; step(1 / 60); } }, get player() { return player; }, cars, zombies, startSeries, get screen() { return screen; }, world, save: () => save, setSave(s) { save = s; }, get running() { return running; } };
