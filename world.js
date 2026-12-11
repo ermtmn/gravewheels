@@ -180,7 +180,9 @@ export function buildWorld(scene, world, A, mats) {
 
   // rampalar (gerçek fizik: araç zıplar)
   const rampTex = canvasTex(256, 256, (g) => { g.fillStyle = '#6d6a63'; g.fillRect(0, 0, 256, 256); for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#e8c23a' : '#262626'; g.fillRect(0, i * 32, 256, 32); } g.fillStyle = 'rgba(0,0,0,.25)'; for (let i = 0; i < 400; i++) g.fillRect(Math.random() * 256, Math.random() * 256, 3, 3); });
+  const ramps = [];
   function ramp(x, z, rot) {
+    ramps.push({ x, z, rot });
     const L = 9, W = 5, Hh = 2.1, ang = Math.atan2(Hh, L), len = Math.hypot(L, Hh);
     const gy = H(x, z);
     const m = new THREE.Mesh(new THREE.BoxGeometry(W, .4, len), [mats.metal, mats.metal, new THREE.MeshStandardMaterial({ map: rampTex, roughness: .7 }), mats.metal, mats.metal, mats.metal]);
@@ -228,5 +230,5 @@ export function buildWorld(scene, world, A, mats) {
   // araç başlangıç noktaları halka yolda
   const spawns = []; for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2 + .2, R = islandR(a) * RING; spawns.push({ x: Math.cos(a) * R, z: Math.sin(a) * R, heading: Math.atan2(-Math.sin(a), Math.cos(a)) }); }
 
-  return { water, heights, dynamic, spawns, update(t, cam) { water.material.uniforms.uTime.value = t; water.material.uniforms.uCam.value.copy(cam); } };
+  return { water, heights, dynamic, spawns, ramps, update(t, cam) { water.material.uniforms.uTime.value = t; water.material.uniforms.uCam.value.copy(cam); } };
 }
