@@ -5,7 +5,7 @@ services:
     runtime: node
     region: frankfurt
     plan: free
-    branch: asama-2   # test dalı; ileride main yapılabilir
+    branch: main
     buildCommand: npm ci --omit=dev || npm install --omit=dev
     startCommand: node server/index.js
     healthCheckPath: /health

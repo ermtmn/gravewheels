@@ -15,7 +15,7 @@ Oyun sunucusu `server/` klasöründe. Render, depodaki `render.yaml` dosyasını
 
 ## Bilinmesi gerekenler
 - Ücretsiz plan 15 dk kimse bağlanmazsa uyur; ilk bağlantı ~1 dk sürer (oyun bu sırada "bağlanılıyor" der, olmazsa botlarla açılır).
-- Render `asama-2` dalını izler; bu dala her gönderimde otomatik yeniden kurar.
+- Render `main` dalını izler; bu dala her gönderimde otomatik yeniden kurar.
 - Test bitince `EARLY_START` değerini `0` yap ("Hemen başla" düğmesi kapanır).
 - Ada değişirse `server/layout.json` yeniden üretilmeli (`tools/` içindeki betik); sunucu ile istemci adası farklıysa konsolda uyarı çıkar.
 
