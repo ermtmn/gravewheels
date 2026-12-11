@@ -1,46 +1,16 @@
 // Ada: arazi, deniz, yollar, dekor ve fizik çarpışma kutuları
 import * as THREE from 'three';
-import * as CANNON from 'cannon-es';
 
-export const TER = 280, N = 201, ES = TER / (N - 1), HALFT = TER / 2;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+import { TER, N, ES, HALFT, clamp, lerp, smooth, hash, vnoise, fbm, islandR, cliffMask, RING, roadDist, H, isLand } from './terrain.js';
+export { TER, N, ES, HALFT, fbm, islandR, cliffMask, RING, roadDist, H, isLand, vnoise };
 
-// basit değer gürültüsü
-function hash(x, z) { let h = Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
-function vnoise(x, z) { const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi; const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf); return lerp(lerp(hash(xi, zi), hash(xi + 1, zi), u), lerp(hash(xi, zi + 1), hash(xi + 1, zi + 1), u), v); }
-export function fbm(x, z) { return vnoise(x, z) * .55 + vnoise(x * 2.1, z * 2.1) * .3 + vnoise(x * 4.3, z * 4.3) * .15; }
-
-export const islandR = a => 92 + 9 * Math.sin(a * 3 + 1) + 6 * Math.sin(a * 7 + 2) + 3 * Math.sin(a * 13);
-export const cliffMask = a => smooth((Math.sin(a * 2 + .6) * .5 + .5 - .62) / .2);
-export const RING = .6; // halka yolun yarıçap oranı
-
-// yollara olan uzaklık (halka + iki çapraz yol)
-export function roadDist(x, z) {
-  const r = Math.hypot(x, z), a = Math.atan2(z, x), R = islandR(a);
-  const ring = Math.abs(r - R * RING);
-  const cross = r < R * .9 ? Math.min(Math.abs(x), Math.abs(z)) : 1e9;
-  return Math.min(ring, cross);
-}
-export function H(x, z) {
-  const r = Math.hypot(x, z), a = Math.atan2(z, x), R = islandR(a), s = r / R;
-  const plateau = 3 + (fbm(x * .025 + 7, z * .025 + 3) - .5) * 2.2;
-  let beach;
-  if (s < .8) beach = plateau; else if (s < 1) beach = lerp(plateau, -.35, smooth((s - .8) / .2)); else beach = lerp(-.35, -7, clamp((s - 1) / .22, 0, 1));
-  let cliff;
-  if (s < .6) cliff = plateau; else if (s < .965) cliff = lerp(plateau, plateau + 3, smooth((s - .6) / .365)); else cliff = lerp(plateau + 3, -7, clamp((s - .965) / .045, 0, 1));
-  let h = lerp(beach, cliff, cliffMask(a));
-  const rd = roadDist(x, z);
-  if (rd < 7 && s < .95) { const flat = 3 + (fbm(x * .025 + 7, z * .025 + 3) - .5) * 1.2; h = lerp(flat, h, smooth((rd - 4) / 3)); }
-  return h;
-}
-export const isLand = (x, z) => H(x, z) > .2;
-
-export { vnoise };
 function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
 
-export function buildWorld(scene, world, A, mats, opts = {}) {
+export function buildWorld(scene, A, mats, opts = {}) {
+  // fizik gövdeleri burada kurulmaz; 'colliders' listesi sim.js'e (tarayıcı ya da sunucu) verilir
+  const colliders = [];
+  const addBox = (he, p, q, mat, mass = 0) => { colliders.push({ he: he.map(v => +v.toFixed(4)), p: p.map(v => +v.toFixed(4)), q: q.map(v => +v.toFixed(6)), mat, mass }); return colliders.length - 1; };
+  const qY = r => [0, Math.sin(r / 2), 0, Math.cos(r / 2)];
   opts = { texSize: 512, grass: 14000, waterSeg: 200, ...opts };
   const heights = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) heights[j * N + i] = H(i * ES - HALFT, j * ES - HALFT);
@@ -136,10 +106,7 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
     im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
   }
 
-  // fizik zemini
-  const data = []; for (let i = 0; i < N; i++) { const row = []; for (let j = 0; j < N; j++) row.push(H(i * ES - HALFT, HALFT - j * ES)); data.push(row); }
-  const hf = new CANNON.Body({ mass: 0, material: mats.ground }); hf.addShape(new CANNON.Heightfield(data, { elementSize: ES }));
-  hf.quaternion.setFromEuler(-Math.PI / 2, 0, 0); hf.position.set(-HALFT, 0, HALFT); world.addBody(hf);
+  // fizik zemini (heightfield) sim.js içinde H() ile kurulur
 
   // ---- deniz: Gerstner dalgaları, derinliğe göre renk, köpük, güneş yansıması ----
   const hTex = new THREE.DataTexture(heights, N, N, THREE.RedFormat, THREE.FloatType); hTex.needsUpdate = true; hTex.magFilter = hTex.minFilter = THREE.LinearFilter;
@@ -211,11 +178,9 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
     m.position.set(x, gy, z); m.rotation.y = rot; scene.add(m);
     const s = m.userData.size;
     if (collide) {
-      const he = collide === 'trunk' ? new CANNON.Vec3(.35, s.y / 2, .35) : new CANNON.Vec3(s.x / 2 * shrink, s.y / 2, s.z / 2 * shrink);
-      const body = new CANNON.Body({ mass, material: mats.prop }); body.addShape(new CANNON.Box(he));
-      body.position.set(x, gy + s.y / 2, z); body.quaternion.setFromEuler(0, rot, 0);
-      if (mass) { body.linearDamping = .2; body.angularDamping = .3; body.allowSleep = true; body.sleepSpeedLimit = .3; m.userData.off = s.y / 2; dynamic.push({ m, body }); }
-      world.addBody(body); props.push(body);
+      const he = collide === 'trunk' ? [.35, s.y / 2, .35] : [s.x / 2 * shrink, s.y / 2, s.z / 2 * shrink];
+      const ci = addBox(he, [x, gy + s.y / 2, z], qY(rot), 'prop', mass);
+      if (mass) { m.userData.off = s.y / 2; dynamic.push({ m, ci }); }
     }
     return m;
   }
@@ -252,11 +217,9 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
     const grp = new THREE.Group(); grp.position.set(x, gy, z); grp.rotation.y = rot; scene.add(grp);
     m.rotation.x = -ang; m.position.set(0, Hh / 2 - .1, 0); grp.add(m);
     const sup = new THREE.Mesh(new THREE.BoxGeometry(W, Hh, .5), mats.metal); sup.position.set(0, Hh / 2, L / 2 - .2); sup.castShadow = true; grp.add(sup);
-    const body = new CANNON.Body({ mass: 0, material: mats.ground }); body.addShape(new CANNON.Box(new CANNON.Vec3(W / 2, .2, len / 2)));
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-ang, rot, 0, 'YXZ'));
-    body.quaternion.set(q.x, q.y, q.z, q.w);
     const off = new THREE.Vector3(0, Hh / 2 - .1, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), rot);
-    body.position.set(x + off.x, gy + off.y, z + off.z); world.addBody(body);
+    addBox([W / 2, .2, len / 2], [x + off.x, gy + off.y, z + off.z], [q.x, q.y, q.z, q.w], 'ground');
   }
   ramp(0, 34, Math.PI); ramp(-40, 0, Math.PI / 2); ramp(30, -34, .3);
   { const a = 2.2, R = islandR(a) * RING; ramp(Math.cos(a) * R, Math.sin(a) * R, -a); }
@@ -280,7 +243,7 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
     const len = 26, w = 6, dx = Math.cos(dirA), dz = Math.sin(dirA), cx = sx + dx * len / 2, cz = sz + dz * len / 2, rot = -dirA + Math.PI / 2;
     const deck = new THREE.Mesh(new THREE.BoxGeometry(w, .5, len), mats.wood); deck.position.set(cx, 1.1, cz); deck.rotation.y = rot; deck.castShadow = deck.receiveShadow = true; scene.add(deck);
     for (let k = -2; k <= 2; k++) for (const sd of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(.25, .25, 8, 8), mats.woodDark); const o = new THREE.Vector3(sd * (w / 2 - .3), 0, k * len / 5).applyAxisAngle(new THREE.Vector3(0, 1, 0), rot); p.position.set(cx + o.x, -2.6, cz + o.z); p.castShadow = true; scene.add(p); }
-    const b = new CANNON.Body({ mass: 0, material: mats.ground }); b.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, .25, len / 2))); b.position.set(cx, 1.1, cz); b.quaternion.setFromEuler(0, rot, 0); world.addBody(b);
+    addBox([w / 2, .25, len / 2], [cx, 1.1, cz], qY(rot), 'ground');
     const bx = sx + dx * len + dz * 8, bz = sz + dz * len - dx * 8; place('isl_boat-row-large', bx, bz, { size: 5, axis: 'xz', y: -.3, collide: null });
   }
   // batık gemi sığlıkta
@@ -292,7 +255,7 @@ export function buildWorld(scene, world, A, mats, opts = {}) {
   // araç başlangıç noktaları halka yolda
   const spawns = []; for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2 + .2, R = islandR(a) * RING; spawns.push({ x: Math.cos(a) * R, z: Math.sin(a) * R, heading: Math.atan2(-Math.sin(a), Math.cos(a)) }); }
 
-  return { water, heights, dynamic, spawns, ramps, update(t, cam) { const u = water.material.uniforms; u.uTime.value = t; u.uCam.value.copy(cam); water.position.set(Math.round(cam.x / 4) * 4, 0, Math.round((cam.z - 20) / 4) * 4); grassUniforms.uTime.value = t; } };
+  return { water, heights, dynamic, spawns, ramps, colliders, update(t, cam) { const u = water.material.uniforms; u.uTime.value = t; u.uCam.value.copy(cam); water.position.set(Math.round(cam.x / 4) * 4, 0, Math.round((cam.z - 20) / 4) * 4); grassUniforms.uTime.value = t; } };
 }
 
 // ---------------- kodla üretilen tekrarlanan dokular ----------------
