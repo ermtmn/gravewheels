@@ -11,4 +11,4 @@ for e in Barrel Container_Green Container_Red PlasticBarrier TrafficBarrier_1 Tr
 for w in Spear WoodenBat_Saw Axe; do opt "$Z/Weapons/glTF/$w.gltf" "wpn_$w" & done; wait
 for d in debris-bumper debris-door debris-tire debris-plate-a debris-spoiler-a debris-drivetrain; do opt "$K/$d.glb" "deb_$d" & done; wait
 for p in palm-detailed-straight palm-detailed-bend palm-bend rocks-a rocks-b rocks-c rocks-sand-a rocks-sand-b structure-platform-dock ship-wreck boat-row-large tower-watch structure-fence; do opt "$P/$p.glb" "isl_$p" & done; wait
-for n in DeadTree_1 DeadTree_2 DeadTree_3 Bush_Common Rock_Medium_1 Rock_Medium_2 Rock_Medium_3 Grass_Common_Tall; do opt "$N/$n.gltf" "nat_$n" 256 & done; wait
+for n in DeadTree_1 DeadTree_2 DeadTree_3 Bush_Common Rock_Medium_1 Rock_Medium_2 Rock_Medium_3 Grass_Common_Tall; do opt "$N/$n.gltf" "nat_$n" 1024 & done; wait

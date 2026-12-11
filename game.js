@@ -218,7 +218,7 @@ class Car {
     this.hp -= n; if (by) { this.lastHit = by; this.lastHitT = now; this.blinkT = now; }
     if (this.isPlayer) { flashHurt(); vibrate(by ? 35 : 15); camShake = Math.max(camShake, Math.min(1.2, n / 25)); }
     if (by) { this.tag.classList.remove('blink'); void this.tag.offsetWidth; this.tag.classList.add('blink'); }
-    floatText(`-${Math.round(n)}`, this.pos.x, this.pos.y + 3, this.pos.z, '#ff5a4a', 20 + Math.min(14, n / 3));
+    this.dmgAcc = (this.dmgAcc || 0) + n; if (this.dmgAcc >= 1 && (by || now - (this.dmgShowT || 0) > .8)) { floatText(`-${Math.round(this.dmgAcc)}`, this.pos.x, this.pos.y + 3, this.pos.z, '#ff5a4a', 18 + Math.min(14, this.dmgAcc / 3)); this.dmgAcc = 0; this.dmgShowT = now; }
     if (this.hp <= 0) this.eliminate('wreck');
   }
   eliminate(how) {
@@ -228,7 +228,7 @@ class Car {
     const verb = how === 'sea' ? T('pushedSea') : T('wrecked');
     if (killer) { killer.kills++; killer.hp = Math.min(killer.maxHp, killer.hp + killer.maxHp * BAL.killHeal); killer.time += 10; feed(`<b class="${killer.isPlayer ? 'me' : ''}">${esc(killer.name)}</b> ${verb}: <b class="${this.isPlayer ? 'me' : ''}">${esc(this.name)}</b>`); if (killer.isPlayer) { floatText(T('killHeal'), killer.pos.x, killer.pos.y + 4.5, killer.pos.z, '#5cff9a', 26); } }
     else feed(`<b class="${this.isPlayer ? 'me' : ''}">${esc(this.name)}</b> ${how === 'sea' ? T('fellSea') : how === 'time' ? T('timeUp') : T('wreckedSelf')}`);
-    if (how === 'sea') splash(this.pos.x, this.pos.z);
+    if (how === 'sea') { splash(this.pos.x, this.pos.z); this.sinking = true; this.body.linearDamping = .85; }
     else explode(this);
     this.mesh.traverse(o => { if (o.isMesh && o.material?.color && how !== 'sea') { o.material = o.material.clone(); o.material.color.multiplyScalar(.3); } });
     this.tag.style.opacity = .35;
@@ -669,6 +669,7 @@ function step(dt) {
   world.step(1 / 60, dt, 4);
   for (const c of cars) {
     c.sync();
+    if (!c.alive && c.sinking) { c.body.velocity.y = Math.max(c.body.velocity.y, -.6); c.body.angularVelocity.set(Math.sin(now * 2.1) * .5, 0, Math.cos(now * 1.7) * .5); if (Math.random() < .2) particle(c.pos.x + (Math.random() - .5) * 2, .1, c.pos.z + (Math.random() - .5) * 2, { color: '#e8fbff', size: .15, vy: 1.2, life: .8, grow: .5, opacity: .8 }); continue; }
     if (!c.alive) { if (c.smoke && Math.random() < .3) particle(c.pos.x, c.pos.y + 1.2, c.pos.z, { color: '#2e2e2e', size: .5, vy: 2.5, life: 2, grow: .8, opacity: .5 }); continue; }
     c.comboT -= dt; if (c.comboT <= 0) { c.combo = 0; if (c.isPlayer) $('combo').classList.remove('on'); }
     c.time -= dt;
@@ -790,7 +791,7 @@ function refreshGarageCar() {
   const m = buildCarVisual(save.car, save.loadout); const info = analyzeCar(D.CARS[save.car].model); m.position.y = info.origin.y; garage.car = m; garage.scene.add(m);
   const wide = innerWidth > innerHeight, Wd = innerWidth, Hd = innerHeight; garage.cam.aspect = Wd / Hd;
   if (wide) { garage.cam.position.set(0, 5.2, 15); garage.cam.lookAt(0, .6, 0); garage.cam.setViewOffset(Wd, Hd, 0, Hd * .17, Wd, Hd); }
-  else { garage.cam.position.set(0, 8, 21); garage.cam.lookAt(0, .6, 0); garage.cam.setViewOffset(Wd, Hd, 0, Hd * .16, Wd, Hd); }
+  else { garage.cam.position.set(0, 10, 28); garage.cam.lookAt(0, .6, 0); garage.cam.setViewOffset(Wd, Hd, 0, Hd * .12, Wd, Hd); }
   garage.cam.updateProjectionMatrix();
 }
 function garageRender(dt) { if (!garage.drag) garage.turn += dt * .35; if (garage.car) garage.car.rotation.y = garage.turn; renderer.render(garage.scene, garage.cam); }
@@ -914,11 +915,10 @@ if (matchMedia('(pointer: coarse)').matches) $('hint').style.display = 'none';
 setLang(save.lang || detectLang()); applyTexts(); $('loadTxt').textContent = T('loading');
 (async () => {
   try {
-    applyQuality();
     await loadAll();
     $('loadTxt').textContent = T('buildingIsland');
     await new Promise(r => setTimeout(r, 30));
-    W = buildWorld(scene, world, A, mats, renderer);
+    const q = applyQuality(); W = buildWorld(scene, world, A, mats, q === 'low' ? { texSize: 256, grass: 4000, waterSeg: 100 } : q === 'medium' ? { texSize: 512, grass: 10000, waterSeg: 160 } : { texSize: 512, grass: 18000, waterSeg: 220 });
     for (const p of W.dynamic) p.start = { p: p.body.position.clone(), q: p.body.quaternion.clone() };
     for (let i = 0; i < 34; i++) makeZombie(i);
     buildMinimap();

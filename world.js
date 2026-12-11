@@ -37,98 +37,160 @@ export function H(x, z) {
 }
 export const isLand = (x, z) => H(x, z) > .2;
 
+export { vnoise };
 function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
 
-export function buildWorld(scene, world, A, mats) {
+export function buildWorld(scene, world, A, mats, opts = {}) {
+  opts = { texSize: 512, grass: 14000, waterSeg: 200, ...opts };
   const heights = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) heights[j * N + i] = H(i * ES - HALFT, j * ES - HALFT);
 
-  // ---- arazi rengi (yükseklik, eğim ve yollara göre boyanır) ----
-  const TS = 1536;
-  const colorTex = canvasTex(TS, TS, (g) => {
-    const img = g.createImageData(TS, TS), d = img.data;
-    const px = TER / TS;
-    for (let y = 0; y < TS; y++) for (let x = 0; x < TS; x++) {
-      const wx = x * px - HALFT, wz = y * px - HALFT;
-      const h = H(wx, wz), hx = H(wx + 1, wz) - h, hz = H(wx, wz + 1) - h, slope = Math.hypot(hx, hz);
-      const n = fbm(wx * .15, wz * .15), n2 = vnoise(wx * 1.3, wz * 1.3);
-      let r, gg, b;
-      // çimen
-      r = 92 + n * 40 - 15; gg = 140 + n * 45; b = 62 + n * 20;
-      if (n2 > .78) { r += 25; gg += 10; } // kuru çimen lekeleri
-      const dirt = vnoise(wx * .06 + 40, wz * .06);
-      if (dirt > .7) { const t = smooth((dirt - .7) / .1); r = lerp(r, 140 + n * 20, t); gg = lerp(gg, 112 + n * 15, t); b = lerp(b, 78, t); }
-      // kum
-      const sR = Math.hypot(wx, wz) / islandR(Math.atan2(wz, wx)); const sandT = Math.max(smooth((sR - .76) / .07) * (1 - cliffMask(Math.atan2(wz, wx))), smooth((.9 - h) / .7));
-      if (sandT > 0) { r = lerp(r, 226 + n * 18, sandT); gg = lerp(gg, 205 + n * 15, sandT); b = lerp(b, 150 + n * 10, sandT); }
-      if (h < .1) { const wet = smooth((.1 - h) / .6); r = lerp(r, 176, wet); gg = lerp(gg, 160, wet); b = lerp(b, 118, wet); }
-      // kaya (dik yamaç ve uçurum)
-      const rockT = smooth((slope - .45) / .35);
-      if (rockT > 0) { const k = 100 + n2 * 40; r = lerp(r, k, rockT); gg = lerp(gg, k - 6, rockT); b = lerp(b, k - 14, rockT); }
-      const i = (y * TS + x) * 4; d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    // yollar
-    const toPx = v => (v + HALFT) / px;
-    g.lineCap = 'round'; g.lineJoin = 'round';
-    const ringPath = () => { g.beginPath(); for (let k = 0; k <= 360; k++) { const a = k / 360 * Math.PI * 2, R = islandR(a) * RING; const X = toPx(Math.cos(a) * R), Y = toPx(Math.sin(a) * R); k ? g.lineTo(X, Y) : g.moveTo(X, Y); } };
-    const crossPath = () => { g.beginPath(); for (const [ax, az] of [[1, 0], [0, 1]]) { const R1 = islandR(Math.atan2(az, ax)) * .9, R2 = islandR(Math.atan2(-az, -ax)) * .9; g.moveTo(toPx(-ax * R2), toPx(-az * R2)); g.lineTo(toPx(ax * R1), toPx(az * R1)); } };
-    for (const p of [ringPath, crossPath]) { p(); g.strokeStyle = '#8f8a7e'; g.lineWidth = 9.5 / px; g.stroke(); p(); g.strokeStyle = '#3f434a'; g.lineWidth = 8 / px; g.stroke(); }
-    // yol dokusu
-    for (let k = 0; k < 9000; k++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .12})`; const a = Math.random() * Math.PI * 2, R = islandR(a) * RING + (Math.random() - .5) * 7; g.fillRect(toPx(Math.cos(a) * R), toPx(Math.sin(a) * R), 2, 2); }
-    for (const p of [ringPath, crossPath]) { p(); g.setLineDash([3 / px, 3 / px]); g.strokeStyle = '#e8c23a'; g.lineWidth = .35 / px; g.stroke(); g.setLineDash([]); }
-    // meydan
-    g.fillStyle = '#9a958a'; g.beginPath(); g.arc(toPx(0), toPx(0), 14 / px, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = '#7d786e'; g.lineWidth = .4 / px; for (let k = 1; k < 5; k++) { g.beginPath(); g.arc(toPx(0), toPx(0), k * 3 / px, 0, Math.PI * 2); g.stroke(); }
-  });
-
+  // ---- dokular: kodla üretilen, tekrarlanan, keskin dokular ----
+  const tex = makeTextures(opts.texSize);
+  // ---- arazi: her köşeye çimen/kum/kaya/toprak ağırlığı (splat) ----
   const geo = new THREE.PlaneGeometry(TER, TER, N - 1, N - 1); geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  for (let k = 0; k < pos.count; k++) pos.setY(k, H(pos.getX(k), pos.getZ(k)));
+  const pos = geo.attributes.position, splat = new Float32Array(pos.count * 4);
+  for (let k = 0; k < pos.count; k++) {
+    const x = pos.getX(k), z = pos.getZ(k), h = H(x, z); pos.setY(k, h);
+    const slope = Math.hypot(H(x + 1, z) - h, H(x, z + 1) - h), a = Math.atan2(z, x), sR = Math.hypot(x, z) / islandR(a);
+    let rock = smooth((slope - .45) / .3), sand = Math.max(smooth((sR - .76) / .07) * (1 - cliffMask(a)), smooth((.9 - h) / .7)) * (1 - rock);
+    const dirtN = vnoise(x * .06 + 40, z * .06), dirt = smooth((dirtN - .66) / .12) * (1 - sand) * (1 - rock);
+    const grass = Math.max(0, 1 - rock - sand - dirt);
+    splat.set([grass, sand, rock, dirt], k * 4);
+  }
+  geo.setAttribute('splat', new THREE.BufferAttribute(splat, 4));
   geo.computeVertexNormals();
-  const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: colorTex, roughness: .95, metalness: 0 }));
+  const tMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .95, metalness: 0 });
+  tMat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, { tGrass: { value: tex.grass }, tSand: { value: tex.sand }, tRock: { value: tex.rock }, tDirt: { value: tex.dirt }, tMacro: { value: tex.macro } });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 splat; varying vec4 vSplat; varying vec3 vWP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tGrass, tSand, tRock, tDirt, tMacro; varying vec4 vSplat; varying vec3 vWP;')
+      .replace('#include <map_fragment>', `
+        vec2 tuv = vWP.xz / 3.2;
+        vec3 g = mix(texture2D(tGrass, tuv).rgb, texture2D(tGrass, tuv * .27 + .41).rgb, .4);
+        vec3 s = mix(texture2D(tSand, tuv * .8).rgb, texture2D(tSand, tuv * .19 + .7).rgb, .35);
+        vec3 r = texture2D(tRock, vec2(vWP.x + vWP.z, vWP.y * 1.6) / 4.5).rgb;
+        vec3 d = texture2D(tDirt, tuv).rgb;
+        float sum = vSplat.r + vSplat.g + vSplat.b + vSplat.a + 1e-4;
+        vec3 col = (g * vSplat.r + s * vSplat.g + r * vSplat.b + d * vSplat.a) / sum;
+        col *= .75 + .5 * texture2D(tMacro, vWP.xz / 90.0).rgb;
+        float wet = smoothstep(.25, -.2, vWP.y); col *= 1.0 - wet * .35;
+        diffuseColor.rgb *= col;`);
+  };
+  const terrain = new THREE.Mesh(geo, tMat);
   terrain.receiveShadow = true; scene.add(terrain);
   // dış deniz tabanı
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ color: '#c8b88a', roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -7.2; scene.add(floor);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ color: '#b9a87a', roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -7.2; scene.add(floor);
+
+  // ---- yollar: ayrı şerit modeli (asfalt dokusu metre başına tekrarlanır, çizgiler keskin) ----
+  function roadStrip(pts, width, closed) {
+    const P = [], UV = [], I = []; let v = 0;
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[closed ? (i + 1) % n : Math.min(i + 1, n - 1)], p0 = pts[closed ? (i - 1 + n) % n : Math.max(i - 1, 0)];
+      const dx = b[0] - p0[0], dz = b[1] - p0[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
+      if (i > 0) v += Math.hypot(a[0] - pts[i - 1][0], a[1] - pts[i - 1][1]);
+      for (const side of [-1, 1]) { const x = a[0] + nx * width / 2 * side, z = a[1] + nz * width / 2 * side; P.push(x, Math.max(H(x, z), H(a[0], a[1])) + .06, z); UV.push(side < 0 ? 0 : 1, v / width); }
+    }
+    const segs = closed ? n : n - 1;
+    for (let i = 0; i < segs; i++) { const a = i * 2, b = ((i + 1) % n) * 2; I.push(a, b, a + 1, a + 1, b, b + 1); }
+    if (closed) { /* son halkada UV dikişini kapat: son noktayı tekrarla */ }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); g.setIndex(I); g.computeVertexNormals();
+    return g;
+  }
+  const roadMat = new THREE.MeshStandardMaterial({ map: tex.road, roughness: .85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const shoulderMat = new THREE.MeshStandardMaterial({ map: tex.gravel, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const ringPts = []; for (let k = 0; k <= 720; k++) { const a = k / 720 * Math.PI * 2, R = islandR(a) * RING; ringPts.push([Math.cos(a) * R, Math.sin(a) * R]); }
+  const crossLines = [];
+  for (const [ax, az] of [[1, 0], [0, 1]]) { const R1 = islandR(Math.atan2(az, ax)) * .9, R2 = islandR(Math.atan2(-az, -ax)) * .9, pts = []; for (let t = -R2; t <= R1; t += 1.5) pts.push([ax * t, az * t]); crossLines.push(pts); }
+  for (const [pts, closed] of [[ringPts, false], ...crossLines.map(p => [p, false])]) {
+    const sh = new THREE.Mesh(roadStrip(pts, 10.5, closed), shoulderMat); sh.receiveShadow = true; scene.add(sh);
+    const rd = new THREE.Mesh(roadStrip(pts, 8, closed), roadMat); rd.receiveShadow = true; rd.renderOrder = 1; scene.add(rd);
+  }
+  // meydan
+  { const sq = new THREE.Mesh(new THREE.CircleGeometry(14, 64), new THREE.MeshStandardMaterial({ map: tex.plaza, roughness: .9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); sq.rotation.x = -Math.PI / 2; sq.position.y = H(0, 0) + .09; sq.receiveShadow = true; scene.add(sq); }
+
+  // ---- 3D çimen öbekleri (tek çizim çağrısı, rüzgârda sallanır) ----
+  const grassUniforms = { uTime: { value: 0 } };
+  {
+    const blades = new THREE.BufferGeometry(), P = [], C = [];
+    for (let b = 0; b < 5; b++) { const a = b / 5 * Math.PI * 2 + Math.random() * .6, ox = Math.cos(a) * .12, oz = Math.sin(a) * .12, w = .055, hgt = .35 + Math.random() * .3, lean = .12;
+      const dx = Math.cos(a + 1.57) * w, dz = Math.sin(a + 1.57) * w;
+      P.push(ox - dx, 0, oz - dz, ox + dx, 0, oz + dz, ox + Math.cos(a) * lean, hgt, oz + Math.sin(a) * lean);
+      C.push(.18, .32, .1, .18, .32, .1, .55, .75, .3); }
+    blades.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); blades.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); blades.computeVertexNormals();
+    const gm = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .9 });
+    gm.onBeforeCompile = sh => { sh.uniforms.uTime = grassUniforms.uTime; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 ip = instanceMatrix * vec4(0.,0.,0.,1.); float sw = sin(uTime * 1.8 + ip.x * .35 + ip.z * .25) * .09 * position.y; transformed.x += sw; transformed.z += sw * .5;'); };
+    const pts = [];
+    for (let k = 0; pts.length < opts.grass && k < opts.grass * 6; k++) {
+      const a = Math.random() * 6.283, s = Math.sqrt(Math.random()) * .8, R = islandR(a) * s, x = Math.cos(a) * R, z = Math.sin(a) * R, h = H(x, z);
+      if (h < 1.2 || roadDist(x, z) < 6 || Math.hypot(x, z) < 15) continue;
+      if (Math.hypot(H(x + 1, z) - h, H(x, z + 1) - h) > .35) continue;
+      if (vnoise(x * .06 + 40, z * .06) > .7) continue;
+      if (vnoise(x * .15 + 9, z * .15) < .35) continue; // öbek öbek dağılım
+      pts.push([x, h, z]);
+    }
+    const im = new THREE.InstancedMesh(blades, gm, pts.length), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    pts.forEach((p, i) => { const sc = .7 + Math.random() * .8; q.setFromEuler(e.set(0, Math.random() * 6.28, 0)); m4.compose(new THREE.Vector3(...p), q, new THREE.Vector3(sc, sc * (.8 + Math.random() * .5), sc)); im.setMatrixAt(i, m4); });
+    im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
+  }
 
   // fizik zemini
   const data = []; for (let i = 0; i < N; i++) { const row = []; for (let j = 0; j < N; j++) row.push(H(i * ES - HALFT, HALFT - j * ES)); data.push(row); }
   const hf = new CANNON.Body({ mass: 0, material: mats.ground }); hf.addShape(new CANNON.Heightfield(data, { elementSize: ES }));
   hf.quaternion.setFromEuler(-Math.PI / 2, 0, 0); hf.position.set(-HALFT, 0, HALFT); world.addBody(hf);
 
-  // ---- deniz ----
+  // ---- deniz: Gerstner dalgaları, derinliğe göre renk, köpük, güneş yansıması ----
   const hTex = new THREE.DataTexture(heights, N, N, THREE.RedFormat, THREE.FloatType); hTex.needsUpdate = true; hTex.magFilter = hTex.minFilter = THREE.LinearFilter;
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600, 1, 1), new THREE.ShaderMaterial({
-    transparent: true,
-    uniforms: { uTime: { value: 0 }, uH: { value: hTex }, uTer: { value: TER }, uSun: { value: new THREE.Vector3(.5, .8, .4).normalize() }, uCam: { value: new THREE.Vector3() } },
-    vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-    fragmentShader: `
-      uniform float uTime, uTer; uniform sampler2D uH; uniform vec3 uSun, uCam; varying vec3 vW;
-      float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-      float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
+  const WAVES = `
+    vec3 gerstner(vec2 p, float t, out vec3 nrm) {
+      vec4 W[4]; W[0] = vec4(1.0, .25, .12, 26.); W[1] = vec4(-.35, 1.0, .09, 17.); W[2] = vec4(.7, -.6, .05, 9.); W[3] = vec4(-.9, -.3, .035, 5.5);
+      vec3 o = vec3(0.); vec3 tx = vec3(1., 0., 0.), tz = vec3(0., 0., 1.);
+      for (int i = 0; i < 4; i++) { vec2 d = normalize(W[i].xy); float k = 6.2831 / W[i].w, c = sqrt(9.8 / k), a = W[i].z / k * 3.0, f = k * (dot(d, p) - c * t);
+        o += vec3(d.x * a * cos(f), a * sin(f), d.y * a * cos(f));
+        tx += vec3(-d.x * d.x * W[i].z * sin(f), d.x * W[i].z * cos(f), -d.x * d.y * W[i].z * sin(f));
+        tz += vec3(-d.x * d.y * W[i].z * sin(f), d.y * W[i].z * cos(f), -d.y * d.y * W[i].z * sin(f)); }
+      nrm = normalize(cross(tz, tx)); return o; }`;
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(320, 320, opts.waterSeg, opts.waterSeg).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, fog: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uH: { value: hTex }, uTer: { value: TER }, uSun: { value: new THREE.Vector3(.45, .8, .35).normalize() }, uCam: { value: new THREE.Vector3() } }]),
+    vertexShader: `uniform float uTime, uTer; uniform sampler2D uH; varying vec3 vW; varying vec3 vN; varying float vCrest; varying float vDepth; ${WAVES}
+      #include <fog_pars_vertex>
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.); vec2 uv = (w.xz + uTer * .5) / uTer;
+        float ground = (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) ? -7. : texture2D(uH, uv).r; vDepth = max(0., -ground);
+        float damp = smoothstep(0., 2.5, vDepth) * .85 + .15; vec3 n; vec3 g = gerstner(w.xz, uTime, n);
+        w.xyz += g * damp; vN = normalize(mix(vec3(0., 1., 0.), n, damp)); vCrest = g.y * damp; vW = w.xyz;
+        vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform float uTime; uniform vec3 uSun, uCam; varying vec3 vW; varying vec3 vN; varying float vCrest; varying float vDepth;
+      #include <fog_pars_fragment>
+      float hs(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hs(i), hs(i + vec2(1, 0)), f.x), mix(hs(i + vec2(0, 1)), hs(i + vec2(1, 1)), f.x), f.y); }
       void main(){
-        vec2 uv = (vW.xz + uTer*.5)/uTer;
-        float ground = (uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) ? -7. : texture2D(uH, uv).r;
-        float depth = max(0., -ground);
-        vec2 p = vW.xz*.18; float t = uTime;
-        float w1 = ns(p + vec2(t*.35, t*.2)), w2 = ns(p*2.3 - vec2(t*.3, -t*.25));
-        vec3 nrm = normalize(vec3((w1-.5)*.6 + (w2-.5)*.4, 1., (w2-.5)*.6 - (w1-.5)*.3));
-        vec3 shallow = vec3(.33,.86,.84), mid = vec3(.09,.58,.72), deep = vec3(.03,.27,.48);
-        vec3 col = mix(shallow, mid, smoothstep(.2, 2.2, depth)); col = mix(col, deep, smoothstep(2.5, 7., depth));
-        vec3 v = normalize(uCam - vW); vec3 hlf = normalize(uSun + v);
-        float spec = pow(max(dot(nrm, hlf), 0.), 90.) * 1.4;
-        float fres = pow(1. - max(dot(nrm, v), 0.), 3.) * .35;
-        // kıyı köpüğü
-        float foamBand = smoothstep(.55, .0, depth) * (.55 + .45*sin(depth*14. - t*2.4 + w1*3.));
-        float foam = clamp(foamBand * smoothstep(.35, .7, ns(vW.xz*1.6 + t*.5)) * 1.6 + smoothstep(.12,.0,depth), 0., 1.);
-        col = col + spec + fres*vec3(.7,.85,1.);
-        col = mix(col, vec3(1.), foam*.85);
-        float alpha = mix(.55, .93, smoothstep(.0, 2.5, depth)); alpha = max(alpha, foam);
+        float t = uTime; vec2 p = vW.xz;
+        vec3 n = normalize(vN + vec3((ns(p * .9 + t * .6) - .5) * .25, 0., (ns(p * .9 - t * .5 + 7.) - .5) * .25));
+        vec3 v = normalize(uCam - vW);
+        vec3 shallow = vec3(.25, .82, .78), mid = vec3(.05, .55, .68), deep = vec3(.02, .22, .42);
+        vec3 col = mix(shallow, mid, smoothstep(.2, 2.4, vDepth)); col = mix(col, deep, smoothstep(2.8, 7., vDepth));
+        float fres = pow(1. - max(dot(n, v), 0.), 4.);
+        vec3 sky = vec3(.62, .82, .95);
+        col = mix(col, sky, fres * .55);
+        vec3 hlf = normalize(uSun + v); col += pow(max(dot(n, hlf), 0.), 160.) * 2.2 + pow(max(dot(n, hlf), 0.), 18.) * .12;
+        float crestFoam = smoothstep(.22, .45, vCrest) * smoothstep(.35, .7, ns(p * 1.4 + t));
+        float shore = smoothstep(.7, .0, vDepth) * (.5 + .5 * sin(vDepth * 12. - t * 2.2 + ns(p * .5) * 4.));
+        float foam = clamp(crestFoam + shore * smoothstep(.3, .65, ns(p * 2.2 + t * .4)) * 1.4 + smoothstep(.12, .0, vDepth), 0., 1.);
+        col = mix(col, vec3(.97, .99, 1.), foam * .9);
+        float alpha = mix(.5, .94, smoothstep(.0, 2.6, vDepth)); alpha = max(alpha, foam * .95);
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }`
   }));
-  water.rotation.x = -Math.PI / 2; water.position.y = 0; water.renderOrder = 2; scene.add(water);
+  water.renderOrder = 2; water.frustumCulled = false; scene.add(water);
+  const farSea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#0d4f72', roughness: .25, metalness: .1 }));
+  farSea.position.y = -.25; scene.add(farSea);
 
   // ---- dekor ----
   const props = [], dynamic = [];
@@ -230,5 +292,38 @@ export function buildWorld(scene, world, A, mats) {
   // araç başlangıç noktaları halka yolda
   const spawns = []; for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2 + .2, R = islandR(a) * RING; spawns.push({ x: Math.cos(a) * R, z: Math.sin(a) * R, heading: Math.atan2(-Math.sin(a), Math.cos(a)) }); }
 
-  return { water, heights, dynamic, spawns, ramps, update(t, cam) { water.material.uniforms.uTime.value = t; water.material.uniforms.uCam.value.copy(cam); } };
+  return { water, heights, dynamic, spawns, ramps, update(t, cam) { const u = water.material.uniforms; u.uTime.value = t; u.uCam.value.copy(cam); water.position.set(Math.round(cam.x / 4) * 4, 0, Math.round((cam.z - 20) / 4) * 4); grassUniforms.uTime.value = t; } };
+}
+
+// ---------------- kodla üretilen tekrarlanan dokular ----------------
+function makeTextures(S = 512) {
+  const P = 8; // gürültü periyodu (doku kenarları birleşsin diye)
+  const hp = (x, y) => { x = ((x % P) + P) % P; y = ((y % P) + P) % P; return hash(x * 7 + 3, y * 13 + 5); };
+  const tn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf); return lerp(lerp(hp(xi, yi), hp(xi + 1, yi), u), lerp(hp(xi, yi + 1), hp(xi + 1, yi + 1), u), v); };
+  // periyodik fbm: her oktavda periyot ölçeğe göre büyüdüğü için kenarlar birleşir
+  const tf = (x, y, oct = 4) => { let s = 0, a = .5, f = 1, n = 0; for (let o = 0; o < oct; o++) { const pp = P * f; const xx = x * f, yy = y * f; const xi = Math.floor(xx), yi = Math.floor(yy), xf = xx - xi, yf = yy - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf); const h2 = (X, Y) => { X = ((X % pp) + pp) % pp; Y = ((Y % pp) + pp) % pp; return hash(X * 7 + o * 101, Y * 13 + o * 57); }; s += a * lerp(lerp(h2(xi, yi), h2(xi + 1, yi), u), lerp(h2(xi, yi + 1), h2(xi + 1, yi + 1), u), v); n += a; a *= .5; f *= 2; } return s / n; };
+  const make = (w, h, fn, after) => canvasTex(w, h, g => { const img = g.createImageData(w, h), d = img.data; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = fn(x / w * P, y / h * P, x, y), i = (y * w + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; } g.putImageData(img, 0, 0); after?.(g, w, h); });
+  const wrapDraw = (g, w, h, fn) => { for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) { g.save(); g.translate(ox, oy); fn(); g.restore(); } };
+  const rep = t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
+  const grass = rep(make(S, S, (x, y) => { const n = tf(x, y), m = tf(x * .5 + 3, y * .5); return [70 + n * 50 + m * 20, 112 + n * 55, 48 + n * 25]; }, (g, w, h) => {
+    const rnd = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+    const pal = ['#5f8f3a', '#6fa043', '#4e7c2f', '#86b350', '#3f6a28', '#9cbf5f'];
+    const blades = []; for (let i = 0; i < w * h / 40; i++) blades.push([rnd() * w, rnd() * h, rnd() * 6.28, 3 + rnd() * 8, pal[Math.floor(rnd() * pal.length)], .5 + rnd() * 1.2]);
+    wrapDraw(g, w, h, () => { for (const [x, y, a, l, c, lw] of blades) { g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); } });
+  }));
+  const sand = rep(make(S, S, (x, y) => { const n = tf(x * 2, y * 2, 3), r = Math.sin((y + tf(x, y, 2) * 2.5) * 6.28 * 1.5) * .5 + .5, gr = hash(Math.floor(x * 64), Math.floor(y * 64)); const v = 200 + n * 30 + r * 14 - (gr > .92 ? 40 : 0); return [v + 22, v + 4, v - 48]; }));
+  const rock = rep(make(S, S, (x, y) => { const n = tf(x, y, 5), rr = 1 - Math.abs(tf(x * 1.5 + 2, y * 1.5, 4) * 2 - 1); const crack = rr > .93 ? .45 : 1; const v = (95 + n * 80) * crack; return [v, v - 4, v - 12]; }));
+  const dirt = rep(make(S, S, (x, y) => { const n = tf(x * 1.5, y * 1.5), p = hash(Math.floor(x * 40), Math.floor(y * 40)); const v = 118 + n * 45 + (p > .95 ? 35 : 0); return [v + 20, v - 2, v - 34]; }));
+  const macro = rep(make(256, 256, (x, y) => { const n = tf(x * .7, y * .7, 3); return [110 + n * 60, 120 + n * 55, 110 + n * 40]; }));
+  const gravel = rep(make(256, 256, (x, y) => { const n = tf(x * 3, y * 3, 3), p = hash(Math.floor(x * 30), Math.floor(y * 30)); const v = 120 + n * 40 + (p - .5) * 50; return [v + 6, v, v - 10]; }));
+  // asfalt: u = yol genişliği (0..1), v = boyunca (1 doku = 8 m)
+  const road = make(512, 512, (x, y) => { const n = tf(x * 3, y * 3, 3), gr = hash(Math.floor(x * 90), Math.floor(y * 90)); const v = 58 + n * 22 + (gr > .9 ? 26 : gr < .06 ? -14 : 0); return [v, v + 2, v + 6]; }, (g, w, h) => {
+    g.fillStyle = '#e9e9e2'; g.fillRect(w * .045, 0, w * .022, h); g.fillRect(w * .933, 0, w * .022, h);
+    g.fillStyle = '#f0c232'; g.fillRect(w * .492, h * .08, w * .016, h * .42); g.fillRect(w * .492, h * .58, w * .016, h * .34);
+    g.globalAlpha = .18; g.fillStyle = '#000'; for (let i = 0; i < 40; i++) { g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 8 + Math.random() * 30, 4 + Math.random() * 12, Math.random() * 3, 0, 6.28); g.fill(); } g.globalAlpha = 1;
+  });
+  road.wrapS = THREE.ClampToEdgeWrapping; road.wrapT = THREE.RepeatWrapping; road.anisotropy = 8;
+  const plaza = rep(make(512, 512, (x, y) => { const n = tf(x * 2, y * 2, 3); const v = 150 + n * 40; return [v, v - 6, v - 16]; }, (g, w, h) => { g.strokeStyle = 'rgba(40,36,30,.55)'; g.lineWidth = 3; const st = w / 8; for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * st, 0); g.lineTo(i * st, h); g.stroke(); for (let j = 0; j <= 8; j++) { g.beginPath(); g.moveTo(i * st + (j % 2) * st / 2, j * st); g.lineTo(i * st + st + (j % 2) * st / 2, j * st); g.stroke(); } } }));
+  plaza.repeat.set(5, 5);
+  return { grass, sand, rock, dirt, macro, gravel, road, plaza };
 }
